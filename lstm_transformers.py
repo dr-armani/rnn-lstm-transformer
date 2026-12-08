@@ -11,15 +11,14 @@ print(f"Pandas version: {pd.__version__}")
 print(f"Seaborn version: {sns.__version__}")
 print(f"Matplotlib version: {matplotlib.__version__}")
 
+import copy
 import math
-from tqdm import tqdm
 import yfinance as yf
-from datetime import datetime, timedelta
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from sklearn.preprocessing import MinMaxScaler
+from scipy.stats import norm
 
 from sklearn.metrics import mean_squared_error, mean_absolute_error
 import warnings
@@ -40,14 +39,16 @@ if torch.cuda.is_available():
 # Tickers we want to analyze
 tickers = ['AAPL', 'MSFT', 'GOOGL']
 
-# Define time range for historical data
-end_date = datetime.now()
-start_date = end_date - timedelta(days=1500)  # About 4 years of data
+# Fixed time range so runs are reproducible (about 4 years of data)
+start_date, end_date = '2022-01-01', '2026-01-01'
 
 # Create dictionary to store stock data
+# auto_adjust=True: Close, High and Low are all split/dividend-adjusted consistently
 stock_data = {}
 for ticker in tickers:
-    stock_data[ticker] = yf.download(ticker, start=start_date, end=end_date, auto_adjust=False)
+    stock_data[ticker] = yf.download(ticker, start=start_date, end=end_date, auto_adjust=True, progress=False)
+    if isinstance(stock_data[ticker].columns, pd.MultiIndex):
+        stock_data[ticker].columns = stock_data[ticker].columns.get_level_values(0)
     print(f"Downloaded {len(stock_data[ticker])} rows of data for {ticker}")
     print(f"Available columns: {list(stock_data[ticker].columns)}")
 
@@ -158,32 +159,10 @@ class TransformerModel(nn.Module):
 
 def prepare_data(ticker, sequence_length=60, test_size=0.2, include_features=False):
     try:
-        if include_features:
-            # Safe column access with error handling
-            features = []
-
-            # Always include Adj Close or Close
-            if 'Adj Close' in stock_data[ticker].columns:
-                features.append('Adj Close')
-            else:
-                features.append('Close')
-
-            # Add additional features if they exist
-            if 'High' in stock_data[ticker].columns:
-                features.append('High')
-            if 'Low' in stock_data[ticker].columns:
-                features.append('Low')
-            if 'Volume' in stock_data[ticker].columns:
-                features.append('Volume')
-
-            print(f"Using features for {ticker}: {features}")
-            data = stock_data[ticker][features].values
-        else:
-            # Only use closing price
-            if 'Adj Close' in stock_data[ticker].columns:
-                data = stock_data[ticker]['Adj Close'].values.reshape(-1, 1)
-            else:
-                data = stock_data[ticker]['Close'].values.reshape(-1, 1)
+        # Close must come first (prediction target), then High and Low (see predict_future)
+        features = ['Close', 'High', 'Low', 'Volume'] if include_features else ['Close']
+        print(f"Using features for {ticker}: {features}")
+        data = stock_data[ticker][features].dropna().values
 
         # Scale each column (incl. Volume) with min/max from the training period only (no test leakage)
         train_size = int(len(data) * (1 - test_size))
@@ -206,7 +185,7 @@ def prepare_data(ticker, sequence_length=60, test_size=0.2, include_features=Fal
 
 # Training function:
 
-def train_model(model, train_loader, test_loader, epochs=500, learning_rate=0.001):
+def train_model(model, train_loader, val_loader, epochs=500, learning_rate=0.001):
 
     model = model.to(device)
 
@@ -215,12 +194,13 @@ def train_model(model, train_loader, test_loader, epochs=500, learning_rate=0.00
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     # Training loop
-    model.train()
-    train_losses = []
+    train_losses, val_losses = [], []
+    best = (np.inf, 0, None)  # (val loss, epoch, weights)
 
     for epoch in range(epochs):
+        model.train()
         total_loss = 0
-        for batch_idx, (data, target) in enumerate(train_loader):
+        for data, target in train_loader:
 
             # Move data to device
             data, target = data.to(device), target.to(device)
@@ -239,10 +219,21 @@ def train_model(model, train_loader, test_loader, epochs=500, learning_rate=0.00
         avg_loss = total_loss / len(train_loader)
         train_losses.append(avg_loss)
 
-        if (epoch+1) % 10 == 0:
-            print(f'Epoch [{epoch+1}/{epochs}], Loss: {avg_loss:.4f}')
+        # Validation loss (held-out tail of the training period)
+        model.eval()
+        with torch.no_grad():
+            val_loss = np.mean([criterion(model(x.to(device)), y.to(device).unsqueeze(1)).item() for x, y in val_loader])
+        val_losses.append(val_loss)
+        if val_loss < best[0]:
+            best = (val_loss, epoch + 1, copy.deepcopy(model.state_dict()))
 
-    return train_losses
+        if (epoch+1) % 10 == 0:
+            print(f'Epoch [{epoch+1}/{epochs}], Train: {avg_loss:.4f} | Val: {val_loss:.4f}')
+
+    # Model selection: restore the weights with the lowest validation loss
+    model.load_state_dict(best[2])
+    print(f'Restored best-val weights from epoch {best[1]}')
+    return train_losses, val_losses
 
 # Evaluation and Prediction Function:
 
@@ -283,44 +274,34 @@ def evaluate_model(model, test_loader, scaler, feature_idx=0):
 
     return predictions, actual_values, {'mse': mse, 'rmse': rmse, 'mae': mae}
 
-def predict_future(model, last_sequence, scaler, steps=30, feature_idx=0):
+def predict_future(model, last_sequence, scaler, steps=30):
     model.eval()
     future_predictions = []
-
-    # Make a copy to avoid modifying the original sequence
     curr_sequence = last_sequence.copy()
+    n_price = min(3, scaler.n_features_in_)  # Close, High, Low are the first columns
 
     for _ in range(steps):
         with torch.no_grad():
             x = torch.tensor(curr_sequence, dtype=torch.float32).unsqueeze(0).to(device)
-            pred = model(x).cpu().item()  # Get prediction and move to CPU
+            pred = model(x).cpu().item()
 
-            # If multi-feature, we need to maintain the structure
-            if scaler.n_features_in_ > 1:
-                # Create a new row with the predicted value
-                new_row = np.zeros((1, scaler.n_features_in_))
-                new_row[0, feature_idx] = pred
+        # Back to USD (MinMax: x_scaled = x * scale_ + min_)
+        actual_pred = (pred - scaler.min_[0]) / scaler.scale_[0]
 
-                # For simplicity, we're using the last values for other features
-                for i in range(scaler.n_features_in_):
-                    if i != feature_idx:
-                        new_row[0, i] = curr_sequence[-1, i]
+        # Next row: Close = High = Low = forecast (keeps High >= Close >= Low); Volume held at last value
+        new_row = curr_sequence[-1].copy()
+        new_row[:n_price] = actual_pred * scaler.scale_[:n_price] + scaler.min_[:n_price]
+        curr_sequence = np.vstack([curr_sequence[1:], new_row])
 
-                # Add the prediction to the sequence and remove the first row
-                curr_sequence = np.append(curr_sequence[1:], new_row, axis=0)
-
-                # Inverse transform to get the actual predicted value
-                actual_pred = scaler.inverse_transform(new_row)[0, feature_idx]
-            else:
-                # Add the prediction to the sequence
-                curr_sequence = np.append(curr_sequence[1:], [[pred]], axis=0)
-
-                # Inverse transform the prediction
-                actual_pred = scaler.inverse_transform([[pred]])[0][0]
-
-            future_predictions.append(actual_pred)
+        future_predictions.append(actual_pred)
 
     return future_predictions
+
+def dm_test(actuals, p1, p2):
+    """Diebold-Mariano test, squared-error loss, 1-step horizon. stat < 0: p1 is more accurate."""
+    d = (actuals - p1) ** 2 - (actuals - p2) ** 2
+    stat = d.mean() / np.sqrt(d.var(ddof=1) / len(d))
+    return stat, 2 * norm.sf(abs(stat))
 
 # Comparison (2 models) X (3 stocks):
 
@@ -333,13 +314,13 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         train_data, test_data, scaler = prepare_data(ticker, sequence_length, include_features=include_features)
         feature_size = train_data.shape[1]
 
-        # Create datasets with data already on the device
-        train_dataset = StockDataset(train_data, sequence_length)
-        test_dataset = StockDataset(test_data, sequence_length)
+        # Hold out the last 20% of the training period for validation / model selection
+        val_split = int(len(train_data) * 0.8)
 
         # Create dataloaders
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+        train_loader = DataLoader(StockDataset(train_data[:val_split], sequence_length), batch_size=batch_size, shuffle=True)
+        val_loader = DataLoader(StockDataset(train_data[val_split-sequence_length:], sequence_length), batch_size=batch_size, shuffle=False)
+        test_loader = DataLoader(StockDataset(test_data, sequence_length), batch_size=batch_size, shuffle=False)
 
         # Initialize LSTM model
         print("\nTraining LSTM model...")
@@ -354,7 +335,7 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         )
 
         # Train LSTM model
-        lstm_losses = train_model(lstm_model, train_loader, test_loader, epochs=epochs)
+        lstm_losses, lstm_val_losses = train_model(lstm_model, train_loader, val_loader, epochs=epochs)
 
         # Evaluate LSTM model
         lstm_preds, lstm_actuals, lstm_metrics = evaluate_model(lstm_model, test_loader, scaler)
@@ -375,7 +356,7 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         )
 
         # Train Transformer model
-        transformer_losses = train_model(transformer_model, train_loader, test_loader, epochs=epochs)
+        transformer_losses, transformer_val_losses = train_model(transformer_model, train_loader, val_loader, epochs=epochs)
 
         # Evaluate Transformer model
         transformer_preds, transformer_actuals, transformer_metrics = evaluate_model(
@@ -407,13 +388,22 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         print(f"  RMSE: {transformer_metrics['rmse']:.4f}")
         print(f"  MAE: {transformer_metrics['mae']:.4f}")
 
-        # Plot training losses
+        # Is any difference statistically significant? (Diebold-Mariano)
+        preds = {'Naive': naive_preds, 'LSTM': lstm_preds, 'Transformer': transformer_preds}
+        for a, b in (('LSTM', 'Naive'), ('Transformer', 'Naive'), ('Transformer', 'LSTM')):
+            stat, p = dm_test(lstm_actuals, preds[a], preds[b])
+            print(f"Diebold-Mariano {a} vs {b}: stat={stat:+.2f}, p={p:.3f}  (stat<0 favours {a})")
+
+        # Plot training and validation losses
         plt.figure(figsize=(12, 5))
-        plt.plot(lstm_losses, label='LSTM')
-        plt.plot(transformer_losses, label='Transformer')
-        plt.title(f'{ticker} - Training Loss Comparison')
+        plt.plot(lstm_losses, label='LSTM Train', color='blue')
+        plt.plot(lstm_val_losses, label='LSTM Val', color='blue', linestyle='--')
+        plt.plot(transformer_losses, label='Transformer Train', color='red')
+        plt.plot(transformer_val_losses, label='Transformer Val', color='red', linestyle='--')
+        plt.yscale('log')
+        plt.title(f'{ticker} - Training vs Validation Loss')
         plt.xlabel('Epoch')
-        plt.ylabel('Loss (MSE)')
+        plt.ylabel('Loss (MSE, log scale)')
         plt.legend()
         plt.grid(True)
         plt.tight_layout()
@@ -485,17 +475,15 @@ if valid_tickers:
     print("-----------------------------------------")
 
     for ticker in valid_tickers:
-        if 'Adj Close' in stock_data[ticker].columns: continue
-
-        print(f"\n=== {ticker} ===")
-        current_price = stock_data[ticker]['Adj Close' if 'Adj Close' in stock_data[ticker].columns else 'Close'][-1]
+        current_price = float(stock_data[ticker]['Close'].iloc[-1])
         lstm_price = results[ticker]['lstm']['future'][-1]
         transformer_price = results[ticker]['transformer']['future'][-1]
 
         lstm_change = ((lstm_price / current_price) - 1) * 100
         transformer_change = ((transformer_price / current_price) - 1) * 100
 
-        better_model = "LSTM" if results[ticker]['lstm']['metrics']['rmse'] < results[ticker]['transformer']['metrics']['rmse'] else "Transformer"
+        # Lowest test RMSE among the naive baseline and both models
+        better_model = min(['naive', 'lstm', 'transformer'], key=lambda m: results[ticker][m]['metrics']['rmse']).capitalize()
 
         print(f"\n{ticker}:")
         print(f"  Current Price: ${current_price:.2f}")

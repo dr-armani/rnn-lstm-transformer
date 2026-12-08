@@ -1,7 +1,7 @@
 **Role:** Act as a Senior AI Research Engineer and Educator.
 
 **Objective:** Write a complete, self-contained, production-quality Python script named
-`rnn_vs_lstm_demo.py` that compares a Vanilla RNN and an LSTM for multi-stock price
+`rnn_vs_lstm.py` that compares a Vanilla RNN and an LSTM for multi-stock price
 forecasting. Every function must be fully implemented — no placeholder comments, no
 stubs. The script must be runnable immediately after setup with a single command.
 
@@ -20,10 +20,10 @@ Include these instructions as a comment block at the top of the script:
 #      venv\Scripts\activate             # Windows
 #
 # 2. Install dependencies:
-#      pip install torch numpy pandas scikit-learn matplotlib seaborn yfinance scipy
+#      pip install -r requirements.txt
 #
 # 3. Run the script:
-#      python rnn_vs_lstm_demo.py
+#      python rnn_vs_lstm.py
 #
 # Runtime: ~5 min on Apple Silicon (MPS), ~15 min on CPU.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
@@ -35,6 +35,8 @@ Include these instructions as a comment block at the top of the script:
 
 ```python
 TICKERS         = ['AAPL', 'MSFT', 'GOOGL']
+START_DATE      = '2022-01-01'   # fixed window → reproducible runs
+END_DATE        = '2026-01-01'
 SEQ_LEN         = 60       # lookback window (trading days)
 BATCH_SIZE      = 32
 EPOCHS          = 150
@@ -43,6 +45,7 @@ HIDDEN_SIZE     = 64
 NUM_LAYERS      = 2
 DROPOUT         = 0.2
 INITIAL_CAPITAL = 1000.0
+COST            = 0.001    # transaction cost per trade (10 bps)
 SEED            = 1
 ```
 
@@ -63,15 +66,16 @@ Also seed `torch`, `numpy`, and `random` to `SEED`.
 ## 2. Data Engineering
 
 **`download_data() -> dict[str, pd.DataFrame]`**
-- Download ~4 years of OHLCV data for each ticker via
-  `yfinance.download(ticker, auto_adjust=False, progress=False)`
+- Download OHLCV data from `START_DATE` to `END_DATE` for each ticker via
+  `yfinance.download(ticker, start=START_DATE, end=END_DATE, auto_adjust=True, progress=False)`
+  (`auto_adjust=True` keeps Close, High and Low consistently adjusted); flatten a
+  MultiIndex column header to its first level
 - Wrap each download in a try/except; skip and warn if a ticker fails rather than
   crashing the whole script
 - Return `{ticker: DataFrame}` with a `DatetimeIndex`
 
 **`prepare_data(df, seq_len, test_size=0.2) -> (train, test, price_scaler, vol_scaler)`**
-- Features: `['Adj Close', 'High', 'Low']` + `['Volume']`; fall back to `Close` if
-  `Adj Close` is absent
+- Features: `['Close', 'High', 'Low']` + `['Volume']`
 - Scale prices and Volume with separate `MinMaxScaler(0,1)` instances — Volume's
   magnitude (millions of shares) would dominate price features if scaled together
 - Fit both scalers on the training rows only (`fit(data[:split])`), then transform the
@@ -79,11 +83,11 @@ Also seed `torch`, `numpy`, and `random` to `SEED`.
 - Build the scaled array as `np.hstack([price_scaled, vol_scaled])` → shape `(N, 4)`
 - 80/20 temporal split — no shuffling; the test slice must include `seq_len` rows of
   context so the first test window is valid: `test = data[split - seq_len:]`
-- Column 0 of the scaled array is always Adj Close (the prediction target)
+- Column 0 of the scaled array is always Close (the prediction target)
 
 **`StockDataset(Dataset)`**
 - `__getitem__`: returns `(x, y)` where `x = data[i:i+seq_len]` and
-  `y = data[i+seq_len, 0]` (next-day Adj Close, scaled)
+  `y = data[i+seq_len, 0]` (next-day Close, scaled)
 - Train DataLoader: `shuffle=True`; test/val DataLoader: `shuffle=False`
 
 ---
@@ -122,6 +126,9 @@ Train both models in the same loop so they see identical batches:
 3. Record four loss lists: `rnn_train`, `rnn_val`, `lstm_train`, `lstm_val`
 4. Print every 10 epochs:
    `Epoch [ X/150]  RNN  — Train: X.XXXX | Val: X.XXXX   LSTM — Train: X.XXXX | Val: X.XXXX`
+5. Keep a copy of each model's weights at its lowest validation loss and restore them
+   after training (model selection on validation, never on test)
+- Validation = last 20% of the training rows (with `seq_len` rows of context)
 
 ---
 
@@ -136,11 +143,13 @@ Train both models in the same loop so they see identical batches:
 - Also report a naive persistence baseline (tomorrow = today, i.e. the last value of
   each input window) with the same metrics; show it in Plot 2 titles, Plot 4 (grey bar)
   and the terminal — a model is only useful if it beats this baseline
+- Run a Diebold-Mariano test (squared-error loss, 1-step) for RNN vs Naive, LSTM vs
+  Naive and LSTM vs RNN; print the statistic and two-sided p-value per ticker
 
 **`predict_future(model, last_sequence, price_scaler, steps=30) -> list[float]`**
 - Closed-loop autoregressive: predict one step → append to window → drop oldest step
-- When rolling the window forward for multi-feature input, hold non-target features
-  fixed at their last known values
+- When rolling the window forward, set Close = High = Low = the forecast (so
+  High ≥ Close ≥ Low still holds) and hold Volume at its last known value
 - Inverse-transform each prediction before appending to the output list
 
 ---
@@ -149,12 +158,13 @@ Train both models in the same loop so they see identical batches:
 
 **`compute_sensitivity(model, last_sequence) -> np.ndarray`** (shape: `seq_len`)
 - Set `x.requires_grad_(True)`, run forward pass, call `.backward()` on the scalar
-  output
+  output — inside `torch.backends.cudnn.flags(enabled=False)`, because cuDNN cannot
+  backprop through an RNN in eval mode on CUDA
 - Take `x.grad`, average absolute value over the feature dimension → shape `(seq_len,)`
 - Normalise to [0, 1] by dividing by max
-- This reveals which timesteps in the 60-day window each model attends to. Vanilla RNNs
-  peak near timestep 59 (most recent) due to vanishing gradients; LSTMs show broader
-  sensitivity. This is the vanishing gradient effect made visual.
+- This shows which timesteps in the 60-day window each trained model's forecast depends
+  on. Report what the data shows; do not assume the outcome (input-gradient saliency of a
+  trained model is not the same thing as vanishing gradients during training).
 
 ---
 
@@ -171,10 +181,11 @@ Multi-stock switching strategy — run separately for RNN signals and LSTM signa
 - Invest 100% of capital in the ticker with the highest predicted positive return;
   if no ticker is predicted to rise, hold Cash
 - Realise the gain/loss at next day's actual close price
+- Charge `COST` of capital every time the position changes (incl. Cash ↔ stock)
 - Track daily portfolio value, which stock was held (or "Cash"), and switch count
 
 **`compute_bah_portfolio(all_actuals, n_days) -> np.ndarray`**
-- Equal-weight buy-and-hold: `$333.33` in each ticker on day 1, hold to end
+- Equal-weight buy-and-hold: `$1000 × (1 − COST) / 3` in each ticker on day 1, hold to end
 - Align test lengths across tickers by taking the minimum length before running either
   strategy
 
@@ -216,7 +227,7 @@ Never call `plt.show()`. Close each figure with `plt.close()` immediately after 
 **Plot 5 — Residual histograms** (`plot_05_residuals.png`)
 - 2×3 subplot grid (rows = models, columns = tickers)
 - Each subplot: histogram of `(actual − predicted)` with KDE overlay (use
-  `scipy.stats.gaussian_kde`; wrap in try/except in case scipy is absent), vertical
+  `scipy.stats.gaussian_kde`; wrap in try/except in case the KDE is singular), vertical
   red dashed line at zero, text box with mean and std
 - Colour: steelblue for RNN rows, darkorange for LSTM rows
 
@@ -224,15 +235,16 @@ Never call `plt.show()`. Close each figure with `plt.close()` immediately after 
 - Rows: one per model/ticker combination (6 rows total)
 - Columns: timestep 0 (oldest) → 59 (most recent)
 - Colormap: `YlOrRd`; add a colorbar labelled "Normalised |gradient|"
-- Title must explain what to look for: RNN sensitivity peaks near timestep 59;
-  LSTM sensitivity is distributed more broadly — this is the vanishing gradient effect
+- Title must explain what is shown (normalised |∂forecast/∂input| per timestep) without
+  asserting which model looks further back
 
 **Plot 7 — Portfolio growth** (`plot_07_portfolio_growth.png`)
 - Single figure with 3 panels (height ratios 6:1:1) sharing the x-axis
 - Top panel: RNN strategy (blue), LSTM strategy (orange), equal-weight B&H (black
   dashed), Cash flat line (grey dotted); annotate final USD value for each line;
   light fill under the B&H line for reference
-- Middle strip: colour-coded daily holdings for RNN strategy
+- Middle strip: colour-coded daily holdings for RNN strategy (holding `d` is drawn over
+  `[d, d+1]` so it lines up with the portfolio curve)
   (AAPL=royalblue, MSFT=seagreen, GOOGL=tomato, Cash=lightgrey)
 - Bottom strip: same for LSTM strategy
 - Add a small legend for the colour coding; label each strip on the y-axis
@@ -257,7 +269,7 @@ Also print: top 3 most-held tickers (and days held) for each strategy.
 
 ## 10. Code Quality
 
-- Single file: `rnn_vs_lstm_demo.py`
+- Single file: `rnn_vs_lstm.py`
 - All functions must have Python type hints on every parameter and return value
 - Suppress yfinance and sklearn warnings with `warnings.filterwarnings('ignore')`
 - Function order: constants → seeds/device → data functions → Dataset → models →

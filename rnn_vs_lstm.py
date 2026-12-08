@@ -7,10 +7,10 @@
 #      venv\Scripts\activate             # Windows
 #
 # 2. Install dependencies:
-#      pip install torch numpy pandas scikit-learn matplotlib seaborn yfinance scipy
+#      pip install -r requirements.txt
 #
 # 3. Run the script:
-#      python rnn_vs_lstm_demo.py
+#      python rnn_vs_lstm.py
 #
 # Runtime: ~5 min on Apple Silicon (MPS), ~15 min on CPU.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
@@ -18,11 +18,10 @@
 
 from __future__ import annotations
 
+import copy
 import random
 import warnings
 from collections import Counter
-from datetime import datetime, timedelta
-from typing import Any
 
 import matplotlib
 
@@ -36,6 +35,7 @@ import torch.nn as nn
 import yfinance as yf
 from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Patch
+from scipy.stats import gaussian_kde, norm
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.preprocessing import MinMaxScaler
 from torch.utils.data import DataLoader, Dataset
@@ -46,6 +46,8 @@ warnings.filterwarnings("ignore")
 # 1) Global Configuration
 # =========================
 TICKERS = ["AAPL", "MSFT", "GOOGL"]
+START_DATE = "2022-01-01"  # fixed window so runs are reproducible
+END_DATE = "2026-01-01"
 SEQ_LEN = 60
 BATCH_SIZE = 32
 EPOCHS = 150
@@ -54,6 +56,7 @@ HIDDEN_SIZE = 64
 NUM_LAYERS = 2
 DROPOUT = 0.2
 INITIAL_CAPITAL = 1000.0
+COST = 0.001  # transaction cost per trade (10 bps)
 SEED = 1
 
 
@@ -88,21 +91,15 @@ DEVICE = get_device(SEED)
 # =========================
 def download_data() -> dict[str, pd.DataFrame]:
     data_dict: dict[str, pd.DataFrame] = {}
-    end_date = datetime.today()
-    start_date = end_date - timedelta(days=365 * 4 + 30)
-
     for ticker in TICKERS:
         try:
-            df = yf.download(
-                ticker,
-                start=start_date.strftime("%Y-%m-%d"),
-                end=end_date.strftime("%Y-%m-%d"),
-                auto_adjust=False,
-                progress=False,
-            )
+            # auto_adjust=True: Close, High and Low are all split/dividend-adjusted consistently
+            df = yf.download(ticker, start=START_DATE, end=END_DATE, auto_adjust=True, progress=False)
             if df.empty:
                 print(f"[WARN] No data returned for {ticker}. Skipping.")
                 continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
             if not isinstance(df.index, pd.DatetimeIndex):
                 df.index = pd.to_datetime(df.index)
             df = df.sort_index()
@@ -115,21 +112,19 @@ def download_data() -> dict[str, pd.DataFrame]:
 def prepare_data(
     df: pd.DataFrame, seq_len: int, test_size: float = 0.2
 ) -> tuple[np.ndarray, np.ndarray, MinMaxScaler, MinMaxScaler]:
-    price_col = "Adj Close" if "Adj Close" in df.columns else "Close"
-    required_cols = [price_col, "High", "Low", "Volume"]
+    required_cols = ["Close", "High", "Low", "Volume"]
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns: {missing}")
 
-    cleaned = df[required_cols].dropna().copy()
-    cleaned.columns = ["Adj Close", "High", "Low", "Volume"]
+    cleaned = df[required_cols].dropna()
 
     split_idx = int(len(cleaned) * (1 - test_size))
     if split_idx <= seq_len or len(cleaned) - split_idx <= 1:
         raise ValueError("Not enough samples after split for the requested sequence length.")
 
     # Fit scalers on the training period only, so test min/max never leak into training
-    prices = cleaned[["Adj Close", "High", "Low"]].values
+    prices = cleaned[["Close", "High", "Low"]].values
     volume = cleaned[["Volume"]].values
     price_scaler = MinMaxScaler(feature_range=(0, 1)).fit(prices[:split_idx])
     vol_scaler = MinMaxScaler(feature_range=(0, 1)).fit(volume[:split_idx])
@@ -222,6 +217,7 @@ def train_model(
     rnn_val_losses: list[float] = []
     lstm_train_losses: list[float] = []
     lstm_val_losses: list[float] = []
+    best = {rnn: (np.inf, 0, None), lstm: (np.inf, 0, None)}  # model -> (val loss, epoch, weights)
 
     for epoch in range(epochs):
         rnn.train()
@@ -275,6 +271,9 @@ def train_model(
         lstm_epoch_val = running_lstm_val / max(1, len(val_loader.dataset))
         rnn_val_losses.append(rnn_epoch_val)
         lstm_val_losses.append(lstm_epoch_val)
+        for model, vloss in ((rnn, rnn_epoch_val), (lstm, lstm_epoch_val)):
+            if vloss < best[model][0]:
+                best[model] = (vloss, epoch + 1, copy.deepcopy(model.state_dict()))
 
         if (epoch + 1) % 10 == 0:
             print(
@@ -283,6 +282,10 @@ def train_model(
                 f"LSTM — Train: {lstm_epoch_train:.4f} | Val: {lstm_epoch_val:.4f}"
             )
 
+    # Model selection: restore the weights with the lowest validation loss
+    for model in (rnn, lstm):
+        model.load_state_dict(best[model][2])
+    print(f"Restored best-val weights — RNN: epoch {best[rnn][1]}, LSTM: epoch {best[lstm][1]}")
     return rnn_train_losses, rnn_val_losses, lstm_train_losses, lstm_val_losses
 
 
@@ -332,6 +335,13 @@ def compute_metrics(actuals: np.ndarray, preds: np.ndarray) -> dict[str, float]:
     }
 
 
+def dm_test(actuals: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> tuple[float, float]:
+    """Diebold-Mariano test, squared-error loss, 1-step horizon. stat < 0: p1 is more accurate."""
+    d = (actuals - p1) ** 2 - (actuals - p2) ** 2
+    stat = float(d.mean() / np.sqrt(d.var(ddof=1) / len(d)))
+    return stat, float(2 * norm.sf(abs(stat)))
+
+
 def predict_future(
     model: nn.Module,
     last_sequence: np.ndarray,
@@ -355,8 +365,9 @@ def predict_future(
             )
             forecasts_usd.append(next_usd)
 
+            # Set Close = High = Low = forecast (keeps High >= Close >= Low); Volume held at last value
             next_row = window[-1].copy()
-            next_row[0] = next_scaled
+            next_row[:3] = price_scaler.transform(np.full((1, 3), next_usd))[0]
             window = np.vstack([window[1:], next_row])
 
     return forecasts_usd
@@ -372,9 +383,11 @@ def compute_sensitivity(
     x = torch.tensor(last_sequence[np.newaxis, :, :], dtype=torch.float32, device=device)
     x.requires_grad_(True)
 
-    output = model(x).squeeze()
-    model.zero_grad(set_to_none=True)
-    output.backward()
+    # cuDNN cannot backprop through an RNN in eval mode; use the native kernel instead
+    with torch.backends.cudnn.flags(enabled=False):
+        output = model(x).squeeze()
+        model.zero_grad(set_to_none=True)
+        output.backward()
 
     grad = x.grad.detach().cpu().numpy()[0]
     sens = np.mean(np.abs(grad), axis=1)
@@ -420,6 +433,7 @@ def simulate_portfolio(
 
         if chosen != prev_holding:
             switches += 1
+            capital *= 1 - COST  # one trading cost per change of position
         prev_holding = chosen
         holdings.append(chosen)
 
@@ -440,7 +454,7 @@ def compute_bah_portfolio(
     all_actuals: dict[str, np.ndarray], n_days: int, initial_capital: float = INITIAL_CAPITAL
 ) -> np.ndarray:
     tickers = list(all_actuals.keys())
-    per_stock = initial_capital / len(tickers)
+    per_stock = initial_capital * (1 - COST) / len(tickers)  # pay the entry cost once
     first_day_prices = {t: float(all_actuals[t][0]) for t in tickers}
     shares = {t: per_stock / max(first_day_prices[t], 1e-8) for t in tickers}
 
@@ -611,8 +625,6 @@ def plot_residuals(
     rnn_preds: dict[str, np.ndarray],
     lstm_preds: dict[str, np.ndarray],
 ) -> None:
-    from scipy.stats import gaussian_kde  # local import per requirement
-
     fig, axes = plt.subplots(2, len(tickers), figsize=(15, 8), sharex=False, sharey=False)
     if len(tickers) == 1:
         axes = np.array([[axes[0]], [axes[1]]], dtype=object)
@@ -683,8 +695,8 @@ def plot_sensitivity_heatmap(
     plt.xlabel("Timestep (0=oldest, 59=most recent)")
     plt.ylabel("Model-Ticker")
     plt.title(
-        "Input Sensitivity Heatmap: RNN often peaks near timestep 59 while "
-        "LSTM tends to distribute sensitivity more broadly (vanishing gradient effect)"
+        "Input Sensitivity: normalised |∂forecast/∂input| per timestep — "
+        "how far back in the window each model looks"
     )
     plt.tight_layout()
     plt.savefig("plot_06_sensitivity_heatmap.png", dpi=150)
@@ -744,8 +756,12 @@ def plot_portfolio_growth(
     strip_rnn = np.array([mapping.get(h, 0) for h in rnn_holdings], dtype=np.int32)[np.newaxis, :]
     strip_lstm = np.array([mapping.get(h, 0) for h in lstm_holdings], dtype=np.int32)[np.newaxis, :]
 
-    ax_mid.imshow(strip_rnn, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors), vmin=0, vmax=3)
-    ax_bot.imshow(strip_lstm, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors), vmin=0, vmax=3)
+    # holdings[d] is held from day d to d+1, so each cell spans [d, d+1] on the portfolio axis
+    for ax, strip in ((ax_mid, strip_rnn), (ax_bot, strip_lstm)):
+        ax.imshow(
+            strip, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors),
+            vmin=0, vmax=3, extent=(0, strip.shape[1], 0, 1),
+        )
 
     ax_mid.set_yticks([])
     ax_bot.set_yticks([])
@@ -898,15 +914,7 @@ def main() -> None:
         plot_loss_curves(ticker, rnn_train, rnn_val, lstm_train, lstm_val)
 
         rnn_preds, actuals, rnn_metrics = evaluate_model(rnn, test_loader, price_scaler, DEVICE)
-        lstm_preds, actuals_lstm, lstm_metrics = evaluate_model(lstm, test_loader, price_scaler, DEVICE)
-
-        if len(actuals) != len(actuals_lstm):
-            min_len = min(len(actuals), len(actuals_lstm))
-            actuals = actuals[:min_len]
-            rnn_preds = rnn_preds[:min_len]
-            lstm_preds = lstm_preds[:min_len]
-        else:
-            actuals = actuals
+        lstm_preds, _, lstm_metrics = evaluate_model(lstm, test_loader, price_scaler, DEVICE)
 
         all_actuals[ticker] = actuals
         all_rnn_preds[ticker] = rnn_preds
@@ -919,6 +927,10 @@ def main() -> None:
             "LSTM": lstm_metrics,
         }
         print("RMSE — " + " | ".join(f"{k}: {v['RMSE']:.2f}" for k, v in all_metrics[ticker].items()))
+        preds = {"Naive": naive_preds, "RNN": rnn_preds, "LSTM": lstm_preds}
+        for a, b in (("RNN", "Naive"), ("LSTM", "Naive"), ("LSTM", "RNN")):
+            stat, p = dm_test(actuals, preds[a], preds[b])
+            print(f"Diebold-Mariano {a} vs {b}: stat={stat:+.2f}, p={p:.3f}  (stat<0 favours {a})")
 
         last_seq = test_arr[-SEQ_LEN:]
         all_rnn_forecasts[ticker] = predict_future(rnn, last_seq, price_scaler, steps=30, device=DEVICE)
