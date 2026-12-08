@@ -12,8 +12,8 @@
 # 3. Run the script:
 #      python rnn_vs_lstm.py
 #
-# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — roughly
-#          30-45 min on Apple Silicon (MPS), longer on CPU. Lower N_FOLDS / SEEDS for a quick run.
+# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — about
+#          22 min on an Apple-Silicon CPU. Lower N_FOLDS / SEEDS for a quick run.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
 """
 
@@ -78,8 +78,8 @@ def get_device(seed: int) -> torch.device:
     if torch.cuda.is_available():
         device = torch.device("cuda")
         torch.cuda.manual_seed_all(seed)
-    elif torch.backends.mps.is_available():
-        device = torch.device("mps")
+    # Apple-Silicon MPS is deliberately not used: with torch 2.8 its nn.LSTM returned predictions
+    # up to $80 away from CPU for the same trained weights (nn.RNN matched), corrupting results
     else:
         device = torch.device("cpu")
     return device
@@ -828,27 +828,18 @@ def print_summary(
     rnn_holdings: list[str],
     lstm_holdings: list[str],
 ) -> None:
-    rnn_stats = summarize_strategy(rnn_portfolio)
-    lstm_stats = summarize_strategy(lstm_portfolio)
-    bah_stats = summarize_strategy(bah_portfolio)
-
     print("\n| Strategy          | Start  | Final    | Return  | Best day | Worst day | # Switches |")
     print("|-------------------|--------|----------|---------|----------|-----------|------------|")
-    print(
-        f"| RNN switching     | $1000  | ${rnn_stats['final']:,.2f} | "
-        f"{rnn_stats['return_pct']:+.1f}% | {rnn_stats['best_day_pct']:+.1f}%    | "
-        f"{rnn_stats['worst_day_pct']:+.1f}%     | {rnn_switches:>2d}         |"
-    )
-    print(
-        f"| LSTM switching    | $1000  | ${lstm_stats['final']:,.2f} | "
-        f"{lstm_stats['return_pct']:+.1f}% | {lstm_stats['best_day_pct']:+.1f}%    | "
-        f"{lstm_stats['worst_day_pct']:+.1f}%     | {lstm_switches:>2d}         |"
-    )
-    print(
-        f"| Equal-weight B&H  | $1000  | ${bah_stats['final']:,.2f} | "
-        f"{bah_stats['return_pct']:+.1f}% | {bah_stats['best_day_pct']:+.1f}%    | "
-        f"{bah_stats['worst_day_pct']:+.1f}%     |  0         |"
-    )
+    for name, values, n_switches in (
+        ("RNN switching", rnn_portfolio, rnn_switches),
+        ("LSTM switching", lstm_portfolio, lstm_switches),
+        ("Equal-weight B&H", bah_portfolio, 0),
+    ):
+        s = summarize_strategy(values)
+        print(
+            f"| {name:<17} | ${INITIAL_CAPITAL:<5.0f} | ${s['final']:>7,.0f} | {s['return_pct']:>+6.1f}% | "
+            f"{s['best_day_pct']:>+7.1f}% | {s['worst_day_pct']:>+8.1f}% | {n_switches:>10d} |"
+        )
 
     print("\nTop 3 most-held positions (RNN):")
     for name, days in top_holdings(rnn_holdings):

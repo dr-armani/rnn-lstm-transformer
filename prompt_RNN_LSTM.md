@@ -25,8 +25,8 @@ Include these instructions as a comment block at the top of the script:
 # 3. Run the script:
 #      python rnn_vs_lstm.py
 #
-# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — roughly
-#          30-45 min on Apple Silicon (MPS), longer on CPU. Lower N_FOLDS / SEEDS for a quick run.
+# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — about
+#          22 min on an Apple-Silicon CPU. Lower N_FOLDS / SEEDS for a quick run.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
 ```
 
@@ -52,16 +52,13 @@ N_FOLDS         = 3          # walk-forward folds (expanding training window)
 TEST_FRACTION   = 0.3        # last 30% of days forecast out-of-sample, in N_FOLDS blocks
 ```
 
-Device detection — support all three backends in priority order:
+Device detection — CUDA if available, otherwise CPU:
 ```python
-if torch.cuda.is_available():
-    device = torch.device('cuda')
-    torch.cuda.manual_seed_all(SEED)
-elif torch.backends.mps.is_available():   # Apple Silicon
-    device = torch.device('mps')
-else:
-    device = torch.device('cpu')
+device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 ```
+Do not use Apple-Silicon MPS: with torch 2.8, `nn.LSTM` on MPS returned predictions up
+to $80 away from CPU for the same trained weights (`nn.RNN` matched), which corrupted
+the LSTM results.
 `set_seed(seed)` seeds `torch`, `numpy`, and `random`; call it before building each
 seed's models.
 
