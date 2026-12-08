@@ -21,11 +21,13 @@ python lstm_transformers.py
 ## Method
 
 - Features: Close, High, Low, Volume (split/dividend-adjusted); target: next-day Close.
-- Chronological split: 64% train / 16% validation / 20% test. Scalers are fit on the training period only.
-- Weights are restored from the epoch with the lowest validation loss.
+- **Walk-forward evaluation:** the last 30% of days are split into 3 consecutive test blocks. Each block is forecast by models trained on every day before it (expanding window), and the blocks are stitched into one out-of-sample series.
+- Within each fold, the last 20% of the training days are held out for validation. Scalers are fit on the fold's training period only, and weights are restored from the epoch with the lowest validation loss.
+- **Multiple seeds:** each model is trained with 3 seeds; its forecast is the seed average. RMSE is reported as the seed-average RMSE ± the std of single-seed RMSEs (error bars in the RMSE chart).
 - Every model is compared with a **naive baseline** (tomorrow = today) and a **Diebold-Mariano test**. A model only adds value if it beats the baseline significantly.
 - Backtest signal for day *d*: the forecast for *d+1* (made from data up to *d*'s close) vs the close on *d*; 10 bps per trade.
 
 ## Caveats
 
-Results come from a single seed and a single train/test split, and the models predict price levels. Daily prices are close to a random walk, so expect the naive baseline to be hard to beat.
+- The models predict price levels, not returns. Daily prices are close to a random walk, so expect the naive baseline to be hard to beat.
+- A full run trains 2 models × 3 folds × 3 seeds per ticker. Lower `N_FOLDS` / `SEEDS` (`n_folds` / `seeds` in `lstm_transformers.py`) for a quick run. `lstm_transformers.py` uses 150 epochs per run (was 500); best-validation weights are restored either way.

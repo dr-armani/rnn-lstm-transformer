@@ -25,7 +25,8 @@ Include these instructions as a comment block at the top of the script:
 # 3. Run the script:
 #      python rnn_vs_lstm.py
 #
-# Runtime: ~5 min on Apple Silicon (MPS), ~15 min on CPU.
+# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — roughly
+#          30-45 min on Apple Silicon (MPS), longer on CPU. Lower N_FOLDS / SEEDS for a quick run.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
 ```
 
@@ -46,7 +47,9 @@ NUM_LAYERS      = 2
 DROPOUT         = 0.2
 INITIAL_CAPITAL = 1000.0
 COST            = 0.001    # transaction cost per trade (10 bps)
-SEED            = 1
+SEEDS           = [1, 2, 3]  # each model trained once per seed; seed-mean = its forecast
+N_FOLDS         = 3          # walk-forward folds (expanding training window)
+TEST_FRACTION   = 0.3        # last 30% of days forecast out-of-sample, in N_FOLDS blocks
 ```
 
 Device detection — support all three backends in priority order:
@@ -59,7 +62,8 @@ elif torch.backends.mps.is_available():   # Apple Silicon
 else:
     device = torch.device('cpu')
 ```
-Also seed `torch`, `numpy`, and `random` to `SEED`.
+`set_seed(seed)` seeds `torch`, `numpy`, and `random`; call it before building each
+seed's models.
 
 ---
 
@@ -74,15 +78,19 @@ Also seed `torch`, `numpy`, and `random` to `SEED`.
   crashing the whole script
 - Return `{ticker: DataFrame}` with a `DatetimeIndex`
 
-**`prepare_data(df, seq_len, test_size=0.2) -> (train, test, price_scaler, vol_scaler)`**
+**`fold_bounds(n) -> list[(start, end)]`**
+- Walk-forward folds: split the last `TEST_FRACTION` of the `n` rows into `N_FOLDS`
+  consecutive test blocks `[start, end)`; each fold trains on every row before `start`
+
+**`prepare_data(df, seq_len, start, end) -> (train, test, price_scaler, vol_scaler)`**
+- One fold: `train = data[:start]`, `test = data[start - seq_len : end]` (the `seq_len`
+  rows of context make the first test window valid); no shuffling
 - Features: `['Close', 'High', 'Low']` + `['Volume']`
 - Scale prices and Volume with separate `MinMaxScaler(0,1)` instances — Volume's
   magnitude (millions of shares) would dominate price features if scaled together
-- Fit both scalers on the training rows only (`fit(data[:split])`), then transform the
-  full series — fitting on all rows leaks the test period's min/max into training
+- Fit both scalers on the fold's training rows only (`fit(data[:start])`), then
+  transform — fitting on all rows leaks the test period's min/max into training
 - Build the scaled array as `np.hstack([price_scaled, vol_scaled])` → shape `(N, 4)`
-- 80/20 temporal split — no shuffling; the test slice must include `seq_len` rows of
-  context so the first test window is valid: `test = data[split - seq_len:]`
 - Column 0 of the scaled array is always Close (the prediction target)
 
 **`StockDataset(Dataset)`**
@@ -124,7 +132,7 @@ Train both models in the same loop so they see identical batches:
 1. Train step: forward → MSELoss → backward → Adam step (separately for each model)
 2. Val step: `model.eval()` + `torch.no_grad()` over val_loader at end of each epoch
 3. Record four loss lists: `rnn_train`, `rnn_val`, `lstm_train`, `lstm_val`
-4. Print every 10 epochs:
+4. Print every 50 epochs:
    `Epoch [ X/150]  RNN  — Train: X.XXXX | Val: X.XXXX   LSTM — Train: X.XXXX | Val: X.XXXX`
 5. Keep a copy of each model's weights at its lowest validation loss and restore them
    after training (model selection on validation, never on test)
@@ -203,7 +211,7 @@ Never call `plt.show()`. Close each figure with `plt.close()` immediately after 
 - 4 lines: RNN train (blue solid), RNN val (blue dashed), LSTM train (orange solid),
   LSTM val (orange dashed)
 - Log-scale y-axis — overfitting is visible where val diverges from train
-- Title: `"Training vs Validation Loss — {ticker}"`
+- Title: `"Training vs Validation Loss — {ticker}"` (last fold, first seed)
 
 **Plot 2 — Test predictions** (`plot_02_test_predictions.png`)
 - 3-row subplot (one per ticker)
@@ -219,7 +227,8 @@ Never call `plt.show()`. Close each figure with `plt.close()` immediately after 
 - Annotate final predicted price for each model at the right edge of the axis
 
 **Plot 4 — Metrics bar chart** (`plot_04_metrics.png`)
-- Grouped bars by ticker: RNN RMSE (blue) and LSTM RMSE (orange) on primary y-axis
+- Grouped bars by ticker: RNN RMSE (blue) and LSTM RMSE (orange) on primary y-axis,
+  with error bars = std of single-seed RMSE across `SEEDS`
 - RNN MAE (blue dashed line + circle markers) and LSTM MAE (orange dashed + square
   markers) on a secondary y-axis
 - Four-entry legend
@@ -274,6 +283,9 @@ Also print: top 3 most-held tickers (and days held) for each strategy.
 - Suppress yfinance and sklearn warnings with `warnings.filterwarnings('ignore')`
 - Function order: constants → seeds/device → data functions → Dataset → models →
   train → evaluate → forecast → sensitivity → portfolio → plots → summary → `main()`
-- `main()` orchestrates the full pipeline: download → prepare → train (per ticker) →
-  evaluate → plot → portfolio → summary
+- `main()` orchestrates the full pipeline: download → for each ticker, fold and seed:
+  prepare → train → evaluate → stitch the folds' out-of-sample predictions together and
+  average over seeds (the RMSE spread across single seeds is reported as ±) → plot →
+  portfolio → summary. The 30-day forecast and sensitivity use the last fold's models,
+  averaged over seeds
 - Guard with `if __name__ == '__main__': main()`
