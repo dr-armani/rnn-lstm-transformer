@@ -2,4 +2,4 @@ __pycache__/
 .ipynb_checkpoints/
 venv/
 .venv/
-plot_*.png
+/plot_*.png
