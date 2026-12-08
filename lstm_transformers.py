@@ -178,12 +178,6 @@ def prepare_data(ticker, sequence_length=60, test_size=0.2, include_features=Fal
 
             print(f"Using features for {ticker}: {features}")
             data = stock_data[ticker][features].values
-
-            # Normalize volume separately if it exists
-            if 'Volume' in features:
-                vol_idx = features.index('Volume')
-                volume_scaler = MinMaxScaler(feature_range=(0, 1))
-                data[:, vol_idx:vol_idx+1] = volume_scaler.fit_transform(data[:, vol_idx:vol_idx+1])
         else:
             # Only use closing price
             if 'Adj Close' in stock_data[ticker].columns:
@@ -191,12 +185,12 @@ def prepare_data(ticker, sequence_length=60, test_size=0.2, include_features=Fal
             else:
                 data = stock_data[ticker]['Close'].values.reshape(-1, 1)
 
-        # Scale the data
-        scaler = MinMaxScaler(feature_range=(0, 1))
-        data_scaled = scaler.fit_transform(data)
+        # Scale each column (incl. Volume) with min/max from the training period only (no test leakage)
+        train_size = int(len(data) * (1 - test_size))
+        scaler = MinMaxScaler(feature_range=(0, 1)).fit(data[:train_size])
+        data_scaled = scaler.transform(data)
 
         # Split the data into train and test sets
-        train_size = int(len(data_scaled) * (1 - test_size))
         train_data = data_scaled[:train_size]
         test_data = data_scaled[train_size-sequence_length:]
 
@@ -391,9 +385,19 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         # Predict future with Transformer
         transformer_future = predict_future(transformer_model, test_data[-sequence_length:], scaler, steps=30)
 
+        # Naive persistence baseline: tomorrow's price = today's price (last row of each window)
+        naive_preds = scaler.inverse_transform(test_data[sequence_length-1:-1])[:, 0]
+        naive_mse = mean_squared_error(lstm_actuals, naive_preds)
+        naive_metrics = {'mse': naive_mse, 'rmse': np.sqrt(naive_mse), 'mae': mean_absolute_error(lstm_actuals, naive_preds)}
+
         # Compare metrics
         print(f"\n--- Performance Metrics for {ticker} ---")
-        print("LSTM Model:")
+        print("Naive (persistence) baseline:")
+        print(f"  MSE: {naive_metrics['mse']:.4f}")
+        print(f"  RMSE: {naive_metrics['rmse']:.4f}")
+        print(f"  MAE: {naive_metrics['mae']:.4f}")
+
+        print("\nLSTM Model:")
         print(f"  MSE: {lstm_metrics['mse']:.4f}")
         print(f"  RMSE: {lstm_metrics['rmse']:.4f}")
         print(f"  MAE: {lstm_metrics['mae']:.4f}")
@@ -442,6 +446,7 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=500, batch_size=
         plt.show()
 
         return {
+            'naive': {'metrics': naive_metrics},
             'lstm': {
                 'model': lstm_model,
                 'metrics': lstm_metrics,
@@ -503,13 +508,15 @@ if valid_tickers:
         plt.figure(figsize=(12, 7))
 
         x = np.arange(len(valid_tickers))
-        width = 0.35
+        width = 0.27
 
+        naive_rmse = [results[ticker]['naive']['metrics']['rmse'] for ticker in valid_tickers]
         lstm_rmse = [results[ticker]['lstm']['metrics']['rmse'] for ticker in valid_tickers]
         transformer_rmse = [results[ticker]['transformer']['metrics']['rmse'] for ticker in valid_tickers]
 
-        plt.bar(x - width/2, lstm_rmse, width, label='LSTM')
-        plt.bar(x + width/2, transformer_rmse, width, label='Transformer')
+        plt.bar(x - width, naive_rmse, width, label='Naive', color='grey')
+        plt.bar(x, lstm_rmse, width, label='LSTM')
+        plt.bar(x + width, transformer_rmse, width, label='Transformer')
 
         plt.xlabel('Stock')
         plt.ylabel('RMSE (Root Mean Squared Error)')

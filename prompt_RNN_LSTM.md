@@ -74,6 +74,8 @@ Also seed `torch`, `numpy`, and `random` to `SEED`.
   `Adj Close` is absent
 - Scale prices and Volume with separate `MinMaxScaler(0,1)` instances — Volume's
   magnitude (millions of shares) would dominate price features if scaled together
+- Fit both scalers on the training rows only (`fit(data[:split])`), then transform the
+  full series — fitting on all rows leaks the test period's min/max into training
 - Build the scaled array as `np.hstack([price_scaled, vol_scaled])` → shape `(N, 4)`
 - 80/20 temporal split — no shuffling; the test slice must include `seq_len` rows of
   context so the first test window is valid: `test = data[split - seq_len:]`
@@ -131,6 +133,9 @@ Train both models in the same loop so they see identical batches:
   create a zeros array of shape `(N, price_scaler.n_features_in_)`, fill column 0
   with scaled values, call `inverse_transform`, extract column 0
 - Compute and return: RMSE, MAE, MAPE (on USD values)
+- Also report a naive persistence baseline (tomorrow = today, i.e. the last value of
+  each input window) with the same metrics; show it in Plot 2 titles, Plot 4 (grey bar)
+  and the terminal — a model is only useful if it beats this baseline
 
 **`predict_future(model, last_sequence, price_scaler, steps=30) -> list[float]`**
 - Closed-loop autoregressive: predict one step → append to window → drop oldest step
@@ -159,7 +164,10 @@ Train both models in the same loop so they see identical batches:
 
 Multi-stock switching strategy — run separately for RNN signals and LSTM signals:
 - Starting capital: `$1,000`
-- Each day: compute predicted return per ticker = `(pred - today_actual) / today_actual`
+- Each day `d`: compute predicted return per ticker =
+  `(preds[d+1] - actuals[d]) / actuals[d]`, where `preds[d+1]` is the forecast made from
+  the window ending at day `d`'s close (using `preds[d]` would compare yesterday's
+  forecast with today's price — an error signal, not a forward return)
 - Invest 100% of capital in the ticker with the highest predicted positive return;
   if no ticker is predicted to rise, hold Cash
 - Realise the gain/loss at next day's actual close price

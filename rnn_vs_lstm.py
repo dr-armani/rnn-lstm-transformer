@@ -124,16 +124,16 @@ def prepare_data(
     cleaned = df[required_cols].dropna().copy()
     cleaned.columns = ["Adj Close", "High", "Low", "Volume"]
 
-    price_scaler = MinMaxScaler(feature_range=(0, 1))
-    vol_scaler = MinMaxScaler(feature_range=(0, 1))
-
-    price_scaled = price_scaler.fit_transform(cleaned[["Adj Close", "High", "Low"]].values)
-    vol_scaled = vol_scaler.fit_transform(cleaned[["Volume"]].values)
-    scaled_data = np.hstack([price_scaled, vol_scaled]).astype(np.float32)
-
-    split_idx = int(len(scaled_data) * (1 - test_size))
-    if split_idx <= seq_len or len(scaled_data) - split_idx <= 1:
+    split_idx = int(len(cleaned) * (1 - test_size))
+    if split_idx <= seq_len or len(cleaned) - split_idx <= 1:
         raise ValueError("Not enough samples after split for the requested sequence length.")
+
+    # Fit scalers on the training period only, so test min/max never leak into training
+    prices = cleaned[["Adj Close", "High", "Low"]].values
+    volume = cleaned[["Volume"]].values
+    price_scaler = MinMaxScaler(feature_range=(0, 1)).fit(prices[:split_idx])
+    vol_scaler = MinMaxScaler(feature_range=(0, 1)).fit(volume[:split_idx])
+    scaled_data = np.hstack([price_scaler.transform(prices), vol_scaler.transform(volume)]).astype(np.float32)
 
     train = scaled_data[:split_idx]
     test = scaled_data[split_idx - seq_len :]
@@ -321,12 +321,15 @@ def evaluate_model(
     preds_usd = inverse_target_from_price_scaler(np.asarray(preds_scaled), price_scaler)
     actuals_usd = inverse_target_from_price_scaler(np.asarray(actuals_scaled), price_scaler)
 
-    rmse = float(np.sqrt(mean_squared_error(actuals_usd, preds_usd)))
-    mae = float(mean_absolute_error(actuals_usd, preds_usd))
-    mape = float(np.mean(np.abs((actuals_usd - preds_usd) / np.clip(actuals_usd, 1e-8, None))) * 100)
+    return preds_usd, actuals_usd, compute_metrics(actuals_usd, preds_usd)
 
-    metrics = {"RMSE": rmse, "MAE": mae, "MAPE": mape}
-    return preds_usd, actuals_usd, metrics
+
+def compute_metrics(actuals: np.ndarray, preds: np.ndarray) -> dict[str, float]:
+    return {
+        "RMSE": float(np.sqrt(mean_squared_error(actuals, preds))),
+        "MAE": float(mean_absolute_error(actuals, preds)),
+        "MAPE": float(np.mean(np.abs((actuals - preds) / np.clip(actuals, 1e-8, None))) * 100),
+    }
 
 
 def predict_future(
@@ -402,9 +405,10 @@ def simulate_portfolio(
         best_return = -np.inf
 
         for ticker in tickers:
+            # preds[day + 1] is made from the window ending at today's close: a valid forward signal
             today_actual = float(all_actuals[ticker][day])
-            pred_today = float(all_preds[ticker][day])
-            pred_return = (pred_today - today_actual) / max(today_actual, 1e-8)
+            pred_next = float(all_preds[ticker][day + 1])
+            pred_return = (pred_next - today_actual) / max(today_actual, 1e-8)
             if pred_return > best_return:
                 best_return = pred_return
                 best_ticker = ticker
@@ -501,9 +505,10 @@ def plot_test_predictions(
         ymax = np.maximum(y_rnn, y_lstm)
         ax.fill_between(x, ymin, ymax, color="purple", alpha=0.15, label="Disagreement Zone")
 
+        n_rmse = metrics[ticker]["Naive"]["RMSE"]
         r_rmse = metrics[ticker]["RNN"]["RMSE"]
         l_rmse = metrics[ticker]["LSTM"]["RMSE"]
-        ax.set_title(f"{ticker} — RMSE (RNN: {r_rmse:.2f}, LSTM: {l_rmse:.2f})")
+        ax.set_title(f"{ticker} — RMSE (Naive: {n_rmse:.2f}, RNN: {r_rmse:.2f}, LSTM: {l_rmse:.2f})")
         ax.set_ylabel("USD")
         ax.grid(alpha=0.2)
         if i == 0:
@@ -570,17 +575,17 @@ def plot_forecast(
 
 def plot_metrics(tickers: list[str], metrics: dict[str, dict[str, dict[str, float]]]) -> None:
     x = np.arange(len(tickers))
-    width = 0.35
+    width = 0.27
+    naive_rmse = [metrics[t]["Naive"]["RMSE"] for t in tickers]
     rnn_rmse = [metrics[t]["RNN"]["RMSE"] for t in tickers]
     lstm_rmse = [metrics[t]["LSTM"]["RMSE"] for t in tickers]
     rnn_mae = [metrics[t]["RNN"]["MAE"] for t in tickers]
     lstm_mae = [metrics[t]["LSTM"]["MAE"] for t in tickers]
 
     fig, ax1 = plt.subplots(figsize=(12, 6))
-    bars1 = ax1.bar(x - width / 2, rnn_rmse, width=width, color="tab:blue", alpha=0.85, label="RNN RMSE")
-    bars2 = ax1.bar(
-        x + width / 2, lstm_rmse, width=width, color="tab:orange", alpha=0.85, label="LSTM RMSE"
-    )
+    bars0 = ax1.bar(x - width, naive_rmse, width=width, color="grey", alpha=0.85, label="Naive RMSE")
+    bars1 = ax1.bar(x, rnn_rmse, width=width, color="tab:blue", alpha=0.85, label="RNN RMSE")
+    bars2 = ax1.bar(x + width, lstm_rmse, width=width, color="tab:orange", alpha=0.85, label="LSTM RMSE")
     ax1.set_ylabel("RMSE (USD)")
     ax1.set_xticks(x)
     ax1.set_xticklabels(tickers)
@@ -591,9 +596,9 @@ def plot_metrics(tickers: list[str], metrics: dict[str, dict[str, dict[str, floa
     line2, = ax2.plot(x, lstm_mae, "s--", color="tab:orange", label="LSTM MAE")
     ax2.set_ylabel("MAE (USD)")
 
-    handles = [bars1, bars2, line1, line2]
-    labels = ["RNN RMSE", "LSTM RMSE", "RNN MAE", "LSTM MAE"]
-    ax1.legend(handles, labels, loc="upper left", ncol=2)
+    handles = [bars0, bars1, bars2, line1, line2]
+    labels = ["Naive RMSE", "RNN RMSE", "LSTM RMSE", "RNN MAE", "LSTM MAE"]
+    ax1.legend(handles, labels, loc="upper left", ncol=3)
     plt.title("RMSE Bars + MAE Lines by Ticker")
     plt.tight_layout()
     plt.savefig("plot_04_metrics.png", dpi=150)
@@ -906,7 +911,14 @@ def main() -> None:
         all_actuals[ticker] = actuals
         all_rnn_preds[ticker] = rnn_preds
         all_lstm_preds[ticker] = lstm_preds
-        all_metrics[ticker] = {"RNN": rnn_metrics, "LSTM": lstm_metrics}
+        # Naive persistence baseline: tomorrow's price = today's price (last value of each window)
+        naive_preds = inverse_target_from_price_scaler(test_arr[SEQ_LEN - 1 : -1, 0], price_scaler)
+        all_metrics[ticker] = {
+            "Naive": compute_metrics(actuals, naive_preds),
+            "RNN": rnn_metrics,
+            "LSTM": lstm_metrics,
+        }
+        print("RMSE — " + " | ".join(f"{k}: {v['RMSE']:.2f}" for k, v in all_metrics[ticker].items()))
 
         last_seq = test_arr[-SEQ_LEN:]
         all_rnn_forecasts[ticker] = predict_future(rnn, last_seq, price_scaler, steps=30, device=DEVICE)
