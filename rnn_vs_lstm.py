@@ -7,22 +7,22 @@
 #      venv\Scripts\activate             # Windows
 #
 # 2. Install dependencies:
-#      pip install torch numpy pandas scikit-learn matplotlib seaborn yfinance scipy
+#      pip install -r requirements.txt
 #
 # 3. Run the script:
-#      python rnn_vs_lstm_demo.py
+#      python rnn_vs_lstm.py
 #
-# Runtime: ~5 min on Apple Silicon (MPS), ~15 min on CPU.
+# Runtime: trains 2 models x N_FOLDS x len(SEEDS) per ticker (18 by default) — about
+#          22 min on an Apple-Silicon CPU. Lower N_FOLDS / SEEDS for a quick run.
 # Output:  7 PNG plots saved to the current directory + a summary table in the terminal.
 """
 
 from __future__ import annotations
 
+import copy
 import random
 import warnings
 from collections import Counter
-from datetime import datetime, timedelta
-from typing import Any
 
 import matplotlib
 
@@ -36,6 +36,7 @@ import torch.nn as nn
 import yfinance as yf
 from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Patch
+from scipy.stats import gaussian_kde, norm
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.preprocessing import MinMaxScaler
 from torch.utils.data import DataLoader, Dataset
@@ -46,6 +47,8 @@ warnings.filterwarnings("ignore")
 # 1) Global Configuration
 # =========================
 TICKERS = ["AAPL", "MSFT", "GOOGL"]
+START_DATE = "2022-01-01"  # fixed window so runs are reproducible
+END_DATE = "2026-01-01"
 SEQ_LEN = 60
 BATCH_SIZE = 32
 EPOCHS = 150
@@ -54,7 +57,10 @@ HIDDEN_SIZE = 64
 NUM_LAYERS = 2
 DROPOUT = 0.2
 INITIAL_CAPITAL = 1000.0
-SEED = 1
+COST = 0.001  # transaction cost per trade (10 bps)
+SEEDS = [1, 2, 3]  # each model is trained once per seed; the seed-average is its forecast
+N_FOLDS = 3  # walk-forward folds (expanding training window)
+TEST_FRACTION = 0.3  # last 30% of days are forecast out-of-sample, split into N_FOLDS blocks
 
 
 # =========================
@@ -72,15 +78,15 @@ def get_device(seed: int) -> torch.device:
     if torch.cuda.is_available():
         device = torch.device("cuda")
         torch.cuda.manual_seed_all(seed)
-    elif torch.backends.mps.is_available():
-        device = torch.device("mps")
+    # Apple-Silicon MPS is deliberately not used: with torch 2.8 its nn.LSTM returned predictions
+    # up to $80 away from CPU for the same trained weights (nn.RNN matched), corrupting results
     else:
         device = torch.device("cpu")
     return device
 
 
-set_seed(SEED)
-DEVICE = get_device(SEED)
+set_seed(SEEDS[0])
+DEVICE = get_device(SEEDS[0])
 
 
 # =========================
@@ -88,21 +94,15 @@ DEVICE = get_device(SEED)
 # =========================
 def download_data() -> dict[str, pd.DataFrame]:
     data_dict: dict[str, pd.DataFrame] = {}
-    end_date = datetime.today()
-    start_date = end_date - timedelta(days=365 * 4 + 30)
-
     for ticker in TICKERS:
         try:
-            df = yf.download(
-                ticker,
-                start=start_date.strftime("%Y-%m-%d"),
-                end=end_date.strftime("%Y-%m-%d"),
-                auto_adjust=False,
-                progress=False,
-            )
+            # auto_adjust=True: Close, High and Low are all split/dividend-adjusted consistently
+            df = yf.download(ticker, start=START_DATE, end=END_DATE, auto_adjust=True, progress=False)
             if df.empty:
                 print(f"[WARN] No data returned for {ticker}. Skipping.")
                 continue
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
             if not isinstance(df.index, pd.DatetimeIndex):
                 df.index = pd.to_datetime(df.index)
             df = df.sort_index()
@@ -112,32 +112,37 @@ def download_data() -> dict[str, pd.DataFrame]:
     return data_dict
 
 
-def prepare_data(
-    df: pd.DataFrame, seq_len: int, test_size: float = 0.2
-) -> tuple[np.ndarray, np.ndarray, MinMaxScaler, MinMaxScaler]:
-    price_col = "Adj Close" if "Adj Close" in df.columns else "Close"
-    required_cols = [price_col, "High", "Low", "Volume"]
+def clean_data(df: pd.DataFrame) -> pd.DataFrame:
+    required_cols = ["Close", "High", "Low", "Volume"]
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns: {missing}")
+    return df[required_cols].dropna()
 
-    cleaned = df[required_cols].dropna().copy()
-    cleaned.columns = ["Adj Close", "High", "Low", "Volume"]
 
-    price_scaler = MinMaxScaler(feature_range=(0, 1))
-    vol_scaler = MinMaxScaler(feature_range=(0, 1))
+def fold_bounds(n: int) -> list[tuple[int, int]]:
+    """Walk-forward folds: the last TEST_FRACTION of n rows split into N_FOLDS consecutive
+    (start, end) test blocks; each fold trains on every row before its start."""
+    edges = np.linspace(int(n * (1 - TEST_FRACTION)), n, N_FOLDS + 1).astype(int)
+    return list(zip(edges[:-1], edges[1:]))
 
-    price_scaled = price_scaler.fit_transform(cleaned[["Adj Close", "High", "Low"]].values)
-    vol_scaled = vol_scaler.fit_transform(cleaned[["Volume"]].values)
-    scaled_data = np.hstack([price_scaled, vol_scaled]).astype(np.float32)
 
-    split_idx = int(len(scaled_data) * (1 - test_size))
-    if split_idx <= seq_len or len(scaled_data) - split_idx <= 1:
+def prepare_data(
+    df: pd.DataFrame, seq_len: int, start: int, end: int
+) -> tuple[np.ndarray, np.ndarray, MinMaxScaler, MinMaxScaler]:
+    """One fold: train = rows [:start], test targets = rows [start:end] (plus seq_len rows of context)."""
+    cleaned = clean_data(df)
+    if start <= seq_len or end - start <= 1:
         raise ValueError("Not enough samples after split for the requested sequence length.")
 
-    train = scaled_data[:split_idx]
-    test = scaled_data[split_idx - seq_len :]
-    return train, test, price_scaler, vol_scaler
+    # Fit scalers on the training period only, so test min/max never leak into training
+    prices = cleaned[["Close", "High", "Low"]].values
+    volume = cleaned[["Volume"]].values
+    price_scaler = MinMaxScaler(feature_range=(0, 1)).fit(prices[:start])
+    vol_scaler = MinMaxScaler(feature_range=(0, 1)).fit(volume[:start])
+    scaled_data = np.hstack([price_scaler.transform(prices), vol_scaler.transform(volume)]).astype(np.float32)
+
+    return scaled_data[:start], scaled_data[start - seq_len : end], price_scaler, vol_scaler
 
 
 class StockDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
@@ -222,6 +227,7 @@ def train_model(
     rnn_val_losses: list[float] = []
     lstm_train_losses: list[float] = []
     lstm_val_losses: list[float] = []
+    best = {rnn: (np.inf, 0, None), lstm: (np.inf, 0, None)}  # model -> (val loss, epoch, weights)
 
     for epoch in range(epochs):
         rnn.train()
@@ -275,14 +281,21 @@ def train_model(
         lstm_epoch_val = running_lstm_val / max(1, len(val_loader.dataset))
         rnn_val_losses.append(rnn_epoch_val)
         lstm_val_losses.append(lstm_epoch_val)
+        for model, vloss in ((rnn, rnn_epoch_val), (lstm, lstm_epoch_val)):
+            if vloss < best[model][0]:
+                best[model] = (vloss, epoch + 1, copy.deepcopy(model.state_dict()))
 
-        if (epoch + 1) % 10 == 0:
+        if (epoch + 1) % 50 == 0:
             print(
                 f"Epoch [{epoch + 1:>3}/{epochs}]  "
                 f"RNN  — Train: {rnn_epoch_train:.4f} | Val: {rnn_epoch_val:.4f}   "
                 f"LSTM — Train: {lstm_epoch_train:.4f} | Val: {lstm_epoch_val:.4f}"
             )
 
+    # Model selection: restore the weights with the lowest validation loss
+    for model in (rnn, lstm):
+        model.load_state_dict(best[model][2])
+    print(f"Restored best-val weights — RNN: epoch {best[rnn][1]}, LSTM: epoch {best[lstm][1]}")
     return rnn_train_losses, rnn_val_losses, lstm_train_losses, lstm_val_losses
 
 
@@ -321,12 +334,22 @@ def evaluate_model(
     preds_usd = inverse_target_from_price_scaler(np.asarray(preds_scaled), price_scaler)
     actuals_usd = inverse_target_from_price_scaler(np.asarray(actuals_scaled), price_scaler)
 
-    rmse = float(np.sqrt(mean_squared_error(actuals_usd, preds_usd)))
-    mae = float(mean_absolute_error(actuals_usd, preds_usd))
-    mape = float(np.mean(np.abs((actuals_usd - preds_usd) / np.clip(actuals_usd, 1e-8, None))) * 100)
+    return preds_usd, actuals_usd, compute_metrics(actuals_usd, preds_usd)
 
-    metrics = {"RMSE": rmse, "MAE": mae, "MAPE": mape}
-    return preds_usd, actuals_usd, metrics
+
+def compute_metrics(actuals: np.ndarray, preds: np.ndarray) -> dict[str, float]:
+    return {
+        "RMSE": float(np.sqrt(mean_squared_error(actuals, preds))),
+        "MAE": float(mean_absolute_error(actuals, preds)),
+        "MAPE": float(np.mean(np.abs((actuals - preds) / np.clip(actuals, 1e-8, None))) * 100),
+    }
+
+
+def dm_test(actuals: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> tuple[float, float]:
+    """Diebold-Mariano test, squared-error loss, 1-step horizon. stat < 0: p1 is more accurate."""
+    d = (actuals - p1) ** 2 - (actuals - p2) ** 2
+    stat = float(d.mean() / np.sqrt(d.var(ddof=1) / len(d)))
+    return stat, float(2 * norm.sf(abs(stat)))
 
 
 def predict_future(
@@ -352,8 +375,9 @@ def predict_future(
             )
             forecasts_usd.append(next_usd)
 
+            # Set Close = High = Low = forecast (keeps High >= Close >= Low); Volume held at last value
             next_row = window[-1].copy()
-            next_row[0] = next_scaled
+            next_row[:3] = price_scaler.transform(np.full((1, 3), next_usd))[0]
             window = np.vstack([window[1:], next_row])
 
     return forecasts_usd
@@ -369,9 +393,11 @@ def compute_sensitivity(
     x = torch.tensor(last_sequence[np.newaxis, :, :], dtype=torch.float32, device=device)
     x.requires_grad_(True)
 
-    output = model(x).squeeze()
-    model.zero_grad(set_to_none=True)
-    output.backward()
+    # cuDNN cannot backprop through an RNN in eval mode; use the native kernel instead
+    with torch.backends.cudnn.flags(enabled=False):
+        output = model(x).squeeze()
+        model.zero_grad(set_to_none=True)
+        output.backward()
 
     grad = x.grad.detach().cpu().numpy()[0]
     sens = np.mean(np.abs(grad), axis=1)
@@ -402,9 +428,10 @@ def simulate_portfolio(
         best_return = -np.inf
 
         for ticker in tickers:
+            # preds[day + 1] is made from the window ending at today's close: a valid forward signal
             today_actual = float(all_actuals[ticker][day])
-            pred_today = float(all_preds[ticker][day])
-            pred_return = (pred_today - today_actual) / max(today_actual, 1e-8)
+            pred_next = float(all_preds[ticker][day + 1])
+            pred_return = (pred_next - today_actual) / max(today_actual, 1e-8)
             if pred_return > best_return:
                 best_return = pred_return
                 best_ticker = ticker
@@ -416,6 +443,7 @@ def simulate_portfolio(
 
         if chosen != prev_holding:
             switches += 1
+            capital *= 1 - COST  # one trading cost per change of position
         prev_holding = chosen
         holdings.append(chosen)
 
@@ -436,7 +464,7 @@ def compute_bah_portfolio(
     all_actuals: dict[str, np.ndarray], n_days: int, initial_capital: float = INITIAL_CAPITAL
 ) -> np.ndarray:
     tickers = list(all_actuals.keys())
-    per_stock = initial_capital / len(tickers)
+    per_stock = initial_capital * (1 - COST) / len(tickers)  # pay the entry cost once
     first_day_prices = {t: float(all_actuals[t][0]) for t in tickers}
     shares = {t: per_stock / max(first_day_prices[t], 1e-8) for t in tickers}
 
@@ -501,9 +529,10 @@ def plot_test_predictions(
         ymax = np.maximum(y_rnn, y_lstm)
         ax.fill_between(x, ymin, ymax, color="purple", alpha=0.15, label="Disagreement Zone")
 
+        n_rmse = metrics[ticker]["Naive"]["RMSE"]
         r_rmse = metrics[ticker]["RNN"]["RMSE"]
         l_rmse = metrics[ticker]["LSTM"]["RMSE"]
-        ax.set_title(f"{ticker} — RMSE (RNN: {r_rmse:.2f}, LSTM: {l_rmse:.2f})")
+        ax.set_title(f"{ticker} — RMSE (Naive: {n_rmse:.2f}, RNN: {r_rmse:.2f}, LSTM: {l_rmse:.2f})")
         ax.set_ylabel("USD")
         ax.grid(alpha=0.2)
         if i == 0:
@@ -570,16 +599,21 @@ def plot_forecast(
 
 def plot_metrics(tickers: list[str], metrics: dict[str, dict[str, dict[str, float]]]) -> None:
     x = np.arange(len(tickers))
-    width = 0.35
+    width = 0.27
+    naive_rmse = [metrics[t]["Naive"]["RMSE"] for t in tickers]
     rnn_rmse = [metrics[t]["RNN"]["RMSE"] for t in tickers]
     lstm_rmse = [metrics[t]["LSTM"]["RMSE"] for t in tickers]
     rnn_mae = [metrics[t]["RNN"]["MAE"] for t in tickers]
     lstm_mae = [metrics[t]["LSTM"]["MAE"] for t in tickers]
 
     fig, ax1 = plt.subplots(figsize=(12, 6))
-    bars1 = ax1.bar(x - width / 2, rnn_rmse, width=width, color="tab:blue", alpha=0.85, label="RNN RMSE")
+    bars0 = ax1.bar(x - width, naive_rmse, width=width, color="grey", alpha=0.85, label="Naive RMSE")
+    # Error bars: std of single-seed RMSE across SEEDS
+    rnn_err = [metrics[t]["RNN"]["RMSE_std"] for t in tickers]
+    lstm_err = [metrics[t]["LSTM"]["RMSE_std"] for t in tickers]
+    bars1 = ax1.bar(x, rnn_rmse, width=width, yerr=rnn_err, capsize=3, color="tab:blue", alpha=0.85, label="RNN RMSE")
     bars2 = ax1.bar(
-        x + width / 2, lstm_rmse, width=width, color="tab:orange", alpha=0.85, label="LSTM RMSE"
+        x + width, lstm_rmse, width=width, yerr=lstm_err, capsize=3, color="tab:orange", alpha=0.85, label="LSTM RMSE"
     )
     ax1.set_ylabel("RMSE (USD)")
     ax1.set_xticks(x)
@@ -588,12 +622,12 @@ def plot_metrics(tickers: list[str], metrics: dict[str, dict[str, dict[str, floa
 
     ax2 = ax1.twinx()
     line1, = ax2.plot(x, rnn_mae, "o--", color="tab:blue", label="RNN MAE")
-    line2, = ax2.plot(x, lstm_mae, "s--", color="tab:orange", label="LSTM MAE")
+    line2, = ax2.plot(x + width, lstm_mae, "s--", color="tab:orange", label="LSTM MAE")
     ax2.set_ylabel("MAE (USD)")
 
-    handles = [bars1, bars2, line1, line2]
-    labels = ["RNN RMSE", "LSTM RMSE", "RNN MAE", "LSTM MAE"]
-    ax1.legend(handles, labels, loc="upper left", ncol=2)
+    handles = [bars0, bars1, bars2, line1, line2]
+    labels = ["Naive RMSE", "RNN RMSE", "LSTM RMSE", "RNN MAE", "LSTM MAE"]
+    ax1.legend(handles, labels, loc="upper left", ncol=3)
     plt.title("RMSE Bars + MAE Lines by Ticker")
     plt.tight_layout()
     plt.savefig("plot_04_metrics.png", dpi=150)
@@ -606,8 +640,6 @@ def plot_residuals(
     rnn_preds: dict[str, np.ndarray],
     lstm_preds: dict[str, np.ndarray],
 ) -> None:
-    from scipy.stats import gaussian_kde  # local import per requirement
-
     fig, axes = plt.subplots(2, len(tickers), figsize=(15, 8), sharex=False, sharey=False)
     if len(tickers) == 1:
         axes = np.array([[axes[0]], [axes[1]]], dtype=object)
@@ -678,8 +710,8 @@ def plot_sensitivity_heatmap(
     plt.xlabel("Timestep (0=oldest, 59=most recent)")
     plt.ylabel("Model-Ticker")
     plt.title(
-        "Input Sensitivity Heatmap: RNN often peaks near timestep 59 while "
-        "LSTM tends to distribute sensitivity more broadly (vanishing gradient effect)"
+        "Input Sensitivity: normalised |∂forecast/∂input| per timestep — "
+        "how far back in the window each model looks"
     )
     plt.tight_layout()
     plt.savefig("plot_06_sensitivity_heatmap.png", dpi=150)
@@ -739,8 +771,12 @@ def plot_portfolio_growth(
     strip_rnn = np.array([mapping.get(h, 0) for h in rnn_holdings], dtype=np.int32)[np.newaxis, :]
     strip_lstm = np.array([mapping.get(h, 0) for h in lstm_holdings], dtype=np.int32)[np.newaxis, :]
 
-    ax_mid.imshow(strip_rnn, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors), vmin=0, vmax=3)
-    ax_bot.imshow(strip_lstm, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors), vmin=0, vmax=3)
+    # holdings[d] is held from day d to d+1, so each cell spans [d, d+1] on the portfolio axis
+    for ax, strip in ((ax_mid, strip_rnn), (ax_bot, strip_lstm)):
+        ax.imshow(
+            strip, aspect="auto", cmap=matplotlib.colors.ListedColormap(cmap_colors),
+            vmin=0, vmax=3, extent=(0, strip.shape[1], 0, 1),
+        )
 
     ax_mid.set_yticks([])
     ax_bot.set_yticks([])
@@ -792,27 +828,18 @@ def print_summary(
     rnn_holdings: list[str],
     lstm_holdings: list[str],
 ) -> None:
-    rnn_stats = summarize_strategy(rnn_portfolio)
-    lstm_stats = summarize_strategy(lstm_portfolio)
-    bah_stats = summarize_strategy(bah_portfolio)
-
     print("\n| Strategy          | Start  | Final    | Return  | Best day | Worst day | # Switches |")
     print("|-------------------|--------|----------|---------|----------|-----------|------------|")
-    print(
-        f"| RNN switching     | $1000  | ${rnn_stats['final']:,.2f} | "
-        f"{rnn_stats['return_pct']:+.1f}% | {rnn_stats['best_day_pct']:+.1f}%    | "
-        f"{rnn_stats['worst_day_pct']:+.1f}%     | {rnn_switches:>2d}         |"
-    )
-    print(
-        f"| LSTM switching    | $1000  | ${lstm_stats['final']:,.2f} | "
-        f"{lstm_stats['return_pct']:+.1f}% | {lstm_stats['best_day_pct']:+.1f}%    | "
-        f"{lstm_stats['worst_day_pct']:+.1f}%     | {lstm_switches:>2d}         |"
-    )
-    print(
-        f"| Equal-weight B&H  | $1000  | ${bah_stats['final']:,.2f} | "
-        f"{bah_stats['return_pct']:+.1f}% | {bah_stats['best_day_pct']:+.1f}%    | "
-        f"{bah_stats['worst_day_pct']:+.1f}%     |  0         |"
-    )
+    for name, values, n_switches in (
+        ("RNN switching", rnn_portfolio, rnn_switches),
+        ("LSTM switching", lstm_portfolio, lstm_switches),
+        ("Equal-weight B&H", bah_portfolio, 0),
+    ):
+        s = summarize_strategy(values)
+        print(
+            f"| {name:<17} | ${INITIAL_CAPITAL:<5.0f} | ${s['final']:>7,.0f} | {s['return_pct']:>+6.1f}% | "
+            f"{s['best_day_pct']:>+7.1f}% | {s['worst_day_pct']:>+8.1f}% | {n_switches:>10d} |"
+        )
 
     print("\nTop 3 most-held positions (RNN):")
     for name, days in top_holdings(rnn_holdings):
@@ -871,53 +898,64 @@ def main() -> None:
 
     for ticker in valid_tickers:
         print(f"\n=== Processing {ticker} ===")
-        train_arr, test_arr, price_scaler, _ = prepare_data(data[ticker], SEQ_LEN, test_size=0.2)
-        train_loader, val_loader, test_loader = make_loaders(train_arr, test_arr, SEQ_LEN, BATCH_SIZE)
+        actual_parts, naive_parts = [], []
+        seed_parts = {(name, s): [] for name in ("RNN", "LSTM") for s in SEEDS}
+        forecasts = {"RNN": [], "LSTM": []}
+        sens = {"RNN": [], "LSTM": []}
 
-        rnn = RNNModel(
-            input_size=train_arr.shape[1],
-            hidden_size=HIDDEN_SIZE,
-            num_layers=NUM_LAYERS,
-            dropout=DROPOUT,
-        ).to(DEVICE)
-        lstm = LSTMModel(
-            input_size=train_arr.shape[1],
-            hidden_size=HIDDEN_SIZE,
-            num_layers=NUM_LAYERS,
-            dropout=DROPOUT,
-        ).to(DEVICE)
+        for k, (start, end) in enumerate(fold_bounds(len(clean_data(data[ticker]))), 1):
+            train_arr, test_arr, price_scaler, _ = prepare_data(data[ticker], SEQ_LEN, start, end)
+            train_loader, val_loader, test_loader = make_loaders(train_arr, test_arr, SEQ_LEN, BATCH_SIZE)
+            # Naive persistence baseline: tomorrow's price = today's price (last value of each window)
+            naive_parts.append(inverse_target_from_price_scaler(test_arr[SEQ_LEN - 1 : -1, 0], price_scaler))
 
-        rnn_train, rnn_val, lstm_train, lstm_val = train_model(
-            rnn, lstm, train_loader, val_loader, EPOCHS, LR, DEVICE
-        )
-        plot_loss_curves(ticker, rnn_train, rnn_val, lstm_train, lstm_val)
+            for seed in SEEDS:
+                print(f"--- Fold {k}/{N_FOLDS} (test rows {start}-{end - 1}), seed {seed} ---")
+                set_seed(seed)
+                models = {
+                    "RNN": RNNModel(train_arr.shape[1], HIDDEN_SIZE, NUM_LAYERS, DROPOUT).to(DEVICE),
+                    "LSTM": LSTMModel(train_arr.shape[1], HIDDEN_SIZE, NUM_LAYERS, DROPOUT).to(DEVICE),
+                }
+                losses = train_model(models["RNN"], models["LSTM"], train_loader, val_loader, EPOCHS, LR, DEVICE)
+                if k == N_FOLDS and seed == SEEDS[0]:
+                    plot_loss_curves(ticker, *losses)
 
-        rnn_preds, actuals, rnn_metrics = evaluate_model(rnn, test_loader, price_scaler, DEVICE)
-        lstm_preds, actuals_lstm, lstm_metrics = evaluate_model(lstm, test_loader, price_scaler, DEVICE)
+                for name, model in models.items():
+                    p, actuals, _ = evaluate_model(model, test_loader, price_scaler, DEVICE)
+                    seed_parts[name, seed].append(p)
+                    if k == N_FOLDS:  # forecast and sensitivity from the last fold (most training data)
+                        forecasts[name].append(predict_future(model, test_arr[-SEQ_LEN:], price_scaler, 30, DEVICE))
+                        sens[name].append(compute_sensitivity(model, test_arr[-SEQ_LEN:], DEVICE))
+            actual_parts.append(actuals)
 
-        if len(actuals) != len(actuals_lstm):
-            min_len = min(len(actuals), len(actuals_lstm))
-            actuals = actuals[:min_len]
-            rnn_preds = rnn_preds[:min_len]
-            lstm_preds = lstm_preds[:min_len]
-        else:
-            actuals = actuals
+        # Stitch the out-of-sample folds together; a model's forecast is the mean over seeds
+        actuals = np.concatenate(actual_parts)
+        seed_preds = {key: np.concatenate(parts) for key, parts in seed_parts.items()}
+        preds = {"Naive": np.concatenate(naive_parts)}
+        for name in ("RNN", "LSTM"):
+            preds[name] = np.mean([seed_preds[name, s] for s in SEEDS], axis=0)
 
         all_actuals[ticker] = actuals
-        all_rnn_preds[ticker] = rnn_preds
-        all_lstm_preds[ticker] = lstm_preds
-        all_metrics[ticker] = {"RNN": rnn_metrics, "LSTM": lstm_metrics}
+        all_rnn_preds[ticker] = preds["RNN"]
+        all_lstm_preds[ticker] = preds["LSTM"]
+        all_metrics[ticker] = {name: compute_metrics(actuals, p) for name, p in preds.items()}
+        for name in ("RNN", "LSTM"):  # spread of single-seed RMSEs: how much luck of the draw matters
+            all_metrics[ticker][name]["RMSE_std"] = float(
+                np.std([compute_metrics(actuals, seed_preds[name, s])["RMSE"] for s in SEEDS])
+            )
+        print("RMSE (seed mean; ± = std of single-seed RMSE) — " + " | ".join(
+            f"{name}: {m['RMSE']:.2f}" + (f" ± {m['RMSE_std']:.2f}" if "RMSE_std" in m else "")
+            for name, m in all_metrics[ticker].items()
+        ))
+        for a, b in (("RNN", "Naive"), ("LSTM", "Naive"), ("LSTM", "RNN")):
+            stat, p = dm_test(actuals, preds[a], preds[b])
+            print(f"Diebold-Mariano {a} vs {b}: stat={stat:+.2f}, p={p:.3f}  (stat<0 favours {a})")
 
-        last_seq = test_arr[-SEQ_LEN:]
-        all_rnn_forecasts[ticker] = predict_future(rnn, last_seq, price_scaler, steps=30, device=DEVICE)
-        all_lstm_forecasts[ticker] = predict_future(lstm, last_seq, price_scaler, steps=30, device=DEVICE)
-
-        recent_scaled = test_arr[-SEQ_LEN:, 0]
-        recent_usd = inverse_target_from_price_scaler(recent_scaled, price_scaler)
-        all_recent_actuals[ticker] = recent_usd
-
-        all_rnn_sens[ticker] = compute_sensitivity(rnn, last_seq, DEVICE)
-        all_lstm_sens[ticker] = compute_sensitivity(lstm, last_seq, DEVICE)
+        all_rnn_forecasts[ticker] = list(np.mean(forecasts["RNN"], axis=0))
+        all_lstm_forecasts[ticker] = list(np.mean(forecasts["LSTM"], axis=0))
+        all_recent_actuals[ticker] = inverse_target_from_price_scaler(test_arr[-SEQ_LEN:, 0], price_scaler)
+        all_rnn_sens[ticker] = np.mean(sens["RNN"], axis=0)
+        all_lstm_sens[ticker] = np.mean(sens["LSTM"], axis=0)
 
     plot_test_predictions(valid_tickers, all_actuals, all_rnn_preds, all_lstm_preds, all_metrics)
     plot_forecast(valid_tickers, all_recent_actuals, all_rnn_forecasts, all_lstm_forecasts)
