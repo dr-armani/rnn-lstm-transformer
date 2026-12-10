@@ -38,7 +38,7 @@ from matplotlib.gridspec import GridSpec
 from matplotlib.patches import Patch
 from scipy.stats import gaussian_kde, norm
 from sklearn.metrics import mean_absolute_error, mean_squared_error
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.preprocessing import StandardScaler
 from torch.utils.data import DataLoader, Dataset
 
 warnings.filterwarnings("ignore")
@@ -127,22 +127,34 @@ def fold_bounds(n: int) -> list[tuple[int, int]]:
     return list(zip(edges[:-1], edges[1:]))
 
 
+def make_features(cleaned: pd.DataFrame) -> np.ndarray:
+    """Stationary features, one row per day (first row's changes set to 0):
+    0 = Close log-return (the target), 1 = log(High/Close), 2 = log(Low/Close), 3 = Volume log-change.
+    Unlike price levels, these stay in the same range when prices break out of their history."""
+    log = np.log(cleaned)
+    return np.column_stack([
+        log["Close"].diff().fillna(0),
+        log["High"] - log["Close"],
+        log["Low"] - log["Close"],
+        log["Volume"].diff().fillna(0),
+    ])
+
+
 def prepare_data(
     df: pd.DataFrame, seq_len: int, start: int, end: int
-) -> tuple[np.ndarray, np.ndarray, MinMaxScaler, MinMaxScaler]:
-    """One fold: train = rows [:start], test targets = rows [start:end] (plus seq_len rows of context)."""
+) -> tuple[np.ndarray, np.ndarray, StandardScaler, np.ndarray]:
+    """One fold: train = rows [:start], test targets = rows [start:end] (plus seq_len rows of context).
+    Also returns the full Close series (USD), used to turn predicted returns back into prices."""
     cleaned = clean_data(df)
     if start <= seq_len or end - start <= 1:
         raise ValueError("Not enough samples after split for the requested sequence length.")
 
-    # Fit scalers on the training period only, so test min/max never leak into training
-    prices = cleaned[["Close", "High", "Low"]].values
-    volume = cleaned[["Volume"]].values
-    price_scaler = MinMaxScaler(feature_range=(0, 1)).fit(prices[:start])
-    vol_scaler = MinMaxScaler(feature_range=(0, 1)).fit(volume[:start])
-    scaled_data = np.hstack([price_scaler.transform(prices), vol_scaler.transform(volume)]).astype(np.float32)
+    # Standardise with the training period's mean/std only, so the test period never leaks into training
+    features = make_features(cleaned)
+    scaler = StandardScaler().fit(features[:start])
+    scaled_data = scaler.transform(features).astype(np.float32)
 
-    return scaled_data[:start], scaled_data[start - seq_len : end], price_scaler, vol_scaler
+    return scaled_data[:start], scaled_data[start - seq_len : end], scaler, cleaned["Close"].values
 
 
 class StockDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
@@ -302,21 +314,19 @@ def train_model(
 # =========================
 # 5) Evaluation & Forecasting
 # =========================
-def inverse_target_from_price_scaler(
-    scaled_values: np.ndarray, price_scaler: MinMaxScaler
-) -> np.ndarray:
-    dummy = np.zeros((len(scaled_values), price_scaler.n_features_in_), dtype=np.float32)
-    dummy[:, 0] = scaled_values.reshape(-1)
-    inv = price_scaler.inverse_transform(dummy)
-    return inv[:, 0]
+def to_price(scaled_returns: np.ndarray, prev_close: np.ndarray, scaler: StandardScaler) -> np.ndarray:
+    """Scaled next-day log-returns -> next-day Close in USD: prev_close * exp(return)."""
+    return prev_close * np.exp(np.asarray(scaled_returns) * scaler.scale_[0] + scaler.mean_[0])
 
 
 def evaluate_model(
     model: nn.Module,
     test_loader: DataLoader[tuple[torch.Tensor, torch.Tensor]],
-    price_scaler: MinMaxScaler,
+    scaler: StandardScaler,
+    prev_close: np.ndarray,
     device: torch.device,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    """prev_close[i] is the Close on the day before test target i."""
     model.eval()
     preds_scaled: list[float] = []
     actuals_scaled: list[float] = []
@@ -331,8 +341,8 @@ def evaluate_model(
             preds_scaled.extend(y_hat.tolist())
             actuals_scaled.extend(y_true.tolist())
 
-    preds_usd = inverse_target_from_price_scaler(np.asarray(preds_scaled), price_scaler)
-    actuals_usd = inverse_target_from_price_scaler(np.asarray(actuals_scaled), price_scaler)
+    preds_usd = to_price(preds_scaled, prev_close, scaler)
+    actuals_usd = to_price(actuals_scaled, prev_close, scaler)
 
     return preds_usd, actuals_usd, compute_metrics(actuals_usd, preds_usd)
 
@@ -355,29 +365,27 @@ def dm_test(actuals: np.ndarray, p1: np.ndarray, p2: np.ndarray) -> tuple[float,
 def predict_future(
     model: nn.Module,
     last_sequence: np.ndarray,
-    price_scaler: MinMaxScaler,
+    scaler: StandardScaler,
+    last_close: float,
     steps: int = 30,
     device: torch.device = DEVICE,
 ) -> list[float]:
     model.eval()
     window = last_sequence.copy().astype(np.float32)
+    # Feature row for a future day: High = Low = Close and unchanged Volume (all raw values 0)
+    flat_row = scaler.transform(np.zeros((1, window.shape[1])))[0].astype(np.float32)
     forecasts_usd: list[float] = []
+    price = last_close
 
     with torch.no_grad():
         for _ in range(steps):
             x = torch.tensor(window[np.newaxis, :, :], dtype=torch.float32, device=device)
             next_scaled = float(model(x).item())
+            price = float(to_price(next_scaled, price, scaler))
+            forecasts_usd.append(price)
 
-            next_usd = float(
-                inverse_target_from_price_scaler(np.asarray([next_scaled], dtype=np.float32), price_scaler)[
-                    0
-                ]
-            )
-            forecasts_usd.append(next_usd)
-
-            # Set Close = High = Low = forecast (keeps High >= Close >= Low); Volume held at last value
-            next_row = window[-1].copy()
-            next_row[:3] = price_scaler.transform(np.full((1, 3), next_usd))[0]
+            next_row = flat_row.copy()
+            next_row[0] = next_scaled
             window = np.vstack([window[1:], next_row])
 
     return forecasts_usd
@@ -904,10 +912,11 @@ def main() -> None:
         sens = {"RNN": [], "LSTM": []}
 
         for k, (start, end) in enumerate(fold_bounds(len(clean_data(data[ticker]))), 1):
-            train_arr, test_arr, price_scaler, _ = prepare_data(data[ticker], SEQ_LEN, start, end)
+            train_arr, test_arr, scaler, close = prepare_data(data[ticker], SEQ_LEN, start, end)
             train_loader, val_loader, test_loader = make_loaders(train_arr, test_arr, SEQ_LEN, BATCH_SIZE)
-            # Naive persistence baseline: tomorrow's price = today's price (last value of each window)
-            naive_parts.append(inverse_target_from_price_scaler(test_arr[SEQ_LEN - 1 : -1, 0], price_scaler))
+            prev_close = close[start - 1 : end - 1]
+            # Naive persistence baseline: tomorrow's price = today's price (a predicted return of 0)
+            naive_parts.append(prev_close)
 
             for seed in SEEDS:
                 print(f"--- Fold {k}/{N_FOLDS} (test rows {start}-{end - 1}), seed {seed} ---")
@@ -921,10 +930,10 @@ def main() -> None:
                     plot_loss_curves(ticker, *losses)
 
                 for name, model in models.items():
-                    p, actuals, _ = evaluate_model(model, test_loader, price_scaler, DEVICE)
+                    p, actuals, _ = evaluate_model(model, test_loader, scaler, prev_close, DEVICE)
                     seed_parts[name, seed].append(p)
                     if k == N_FOLDS:  # forecast and sensitivity from the last fold (most training data)
-                        forecasts[name].append(predict_future(model, test_arr[-SEQ_LEN:], price_scaler, 30, DEVICE))
+                        forecasts[name].append(predict_future(model, test_arr[-SEQ_LEN:], scaler, close[end - 1], 30, DEVICE))
                         sens[name].append(compute_sensitivity(model, test_arr[-SEQ_LEN:], DEVICE))
             actual_parts.append(actuals)
 
@@ -953,7 +962,7 @@ def main() -> None:
 
         all_rnn_forecasts[ticker] = list(np.mean(forecasts["RNN"], axis=0))
         all_lstm_forecasts[ticker] = list(np.mean(forecasts["LSTM"], axis=0))
-        all_recent_actuals[ticker] = inverse_target_from_price_scaler(test_arr[-SEQ_LEN:, 0], price_scaler)
+        all_recent_actuals[ticker] = close[end - SEQ_LEN : end]
         all_rnn_sens[ticker] = np.mean(sens["RNN"], axis=0)
         all_lstm_sens[ticker] = np.mean(sens["LSTM"], axis=0)
 

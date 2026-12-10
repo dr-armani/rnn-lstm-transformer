@@ -4,171 +4,171 @@ Using device: cpu
 
 === Processing AAPL ===
 --- Fold 1/3 (test rows 702-801), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0010 | Val: 0.0034   LSTM — Train: 0.0013 | Val: 0.0026
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0019   LSTM — Train: 0.0009 | Val: 0.0011
-Epoch [150/150]  RNN  — Train: 0.0008 | Val: 0.0049   LSTM — Train: 0.0008 | Val: 0.0037
-Restored best-val weights — RNN: epoch 96, LSTM: epoch 132
+Epoch [ 50/150]  RNN  — Train: 0.7373 | Val: 1.2304   LSTM — Train: 0.5397 | Val: 1.0048
+Epoch [100/150]  RNN  — Train: 0.2306 | Val: 1.7478   LSTM — Train: 0.2013 | Val: 1.5187
+Epoch [150/150]  RNN  — Train: 0.0646 | Val: 1.9054   LSTM — Train: 0.0748 | Val: 1.5672
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 4
 --- Fold 1/3 (test rows 702-801), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0010 | Val: 0.0019   LSTM — Train: 0.0012 | Val: 0.0032
-Epoch [100/150]  RNN  — Train: 0.0008 | Val: 0.0019   LSTM — Train: 0.0007 | Val: 0.0026
-Epoch [150/150]  RNN  — Train: 0.0008 | Val: 0.0039   LSTM — Train: 0.0007 | Val: 0.0049
-Restored best-val weights — RNN: epoch 44, LSTM: epoch 90
+Epoch [ 50/150]  RNN  — Train: 0.6098 | Val: 1.1787   LSTM — Train: 0.5853 | Val: 1.1000
+Epoch [100/150]  RNN  — Train: 0.1852 | Val: 1.6391   LSTM — Train: 0.1875 | Val: 1.8892
+Epoch [150/150]  RNN  — Train: 0.0790 | Val: 1.5546   LSTM — Train: 0.0570 | Val: 2.0789
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 4
 --- Fold 1/3 (test rows 702-801), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0010 | Val: 0.0055   LSTM — Train: 0.0014 | Val: 0.0057
-Epoch [100/150]  RNN  — Train: 0.0008 | Val: 0.0022   LSTM — Train: 0.0010 | Val: 0.0024
-Epoch [150/150]  RNN  — Train: 0.0007 | Val: 0.0018   LSTM — Train: 0.0008 | Val: 0.0035
-Restored best-val weights — RNN: epoch 97, LSTM: epoch 126
+Epoch [ 50/150]  RNN  — Train: 0.6222 | Val: 1.1350   LSTM — Train: 0.5262 | Val: 1.0703
+Epoch [100/150]  RNN  — Train: 0.1962 | Val: 1.6116   LSTM — Train: 0.1985 | Val: 1.4724
+Epoch [150/150]  RNN  — Train: 0.0674 | Val: 1.8087   LSTM — Train: 0.0598 | Val: 1.4738
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 6
 --- Fold 2/3 (test rows 802-901), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0007   LSTM — Train: 0.0009 | Val: 0.0017
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0009   LSTM — Train: 0.0008 | Val: 0.0009
-Epoch [150/150]  RNN  — Train: 0.0005 | Val: 0.0007   LSTM — Train: 0.0006 | Val: 0.0017
-Restored best-val weights — RNN: epoch 96, LSTM: epoch 146
+Epoch [ 50/150]  RNN  — Train: 0.9029 | Val: 0.8145   LSTM — Train: 0.6803 | Val: 1.2247
+Epoch [100/150]  RNN  — Train: 0.2431 | Val: 1.3886   LSTM — Train: 0.2709 | Val: 1.9004
+Epoch [150/150]  RNN  — Train: 0.0719 | Val: 1.4416   LSTM — Train: 0.1140 | Val: 2.1231
+Restored best-val weights — RNN: epoch 15, LSTM: epoch 1
 --- Fold 2/3 (test rows 802-901), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0006 | Val: 0.0009   LSTM — Train: 0.0008 | Val: 0.0012
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0019   LSTM — Train: 0.0008 | Val: 0.0008
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0007   LSTM — Train: 0.0005 | Val: 0.0009
-Restored best-val weights — RNN: epoch 150, LSTM: epoch 133
+Epoch [ 50/150]  RNN  — Train: 0.8847 | Val: 0.9116   LSTM — Train: 0.7297 | Val: 1.0799
+Epoch [100/150]  RNN  — Train: 0.2634 | Val: 1.6092   LSTM — Train: 0.3158 | Val: 1.3932
+Epoch [150/150]  RNN  — Train: 0.0932 | Val: 1.5936   LSTM — Train: 0.1421 | Val: 1.6119
+Restored best-val weights — RNN: epoch 9, LSTM: epoch 2
 --- Fold 2/3 (test rows 802-901), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0012   LSTM — Train: 0.0010 | Val: 0.0018
-Epoch [100/150]  RNN  — Train: 0.0005 | Val: 0.0019   LSTM — Train: 0.0007 | Val: 0.0015
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0017   LSTM — Train: 0.0006 | Val: 0.0007
-Restored best-val weights — RNN: epoch 105, LSTM: epoch 150
+Epoch [ 50/150]  RNN  — Train: 0.7230 | Val: 1.1149   LSTM — Train: 0.7691 | Val: 1.0771
+Epoch [100/150]  RNN  — Train: 0.1916 | Val: 1.4854   LSTM — Train: 0.3230 | Val: 1.7234
+Epoch [150/150]  RNN  — Train: 0.0801 | Val: 1.3493   LSTM — Train: 0.1124 | Val: 2.0080
+Restored best-val weights — RNN: epoch 6, LSTM: epoch 6
 --- Fold 3/3 (test rows 902-1002), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0014   LSTM — Train: 0.0011 | Val: 0.0022
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0012   LSTM — Train: 0.0007 | Val: 0.0016
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0017   LSTM — Train: 0.0006 | Val: 0.0019
-Restored best-val weights — RNN: epoch 85, LSTM: epoch 129
+Epoch [ 50/150]  RNN  — Train: 0.7380 | Val: 1.7294   LSTM — Train: 0.5568 | Val: 2.4416
+Epoch [100/150]  RNN  — Train: 0.1836 | Val: 2.1329   LSTM — Train: 0.1950 | Val: 3.3159
+Epoch [150/150]  RNN  — Train: 0.0505 | Val: 2.0229   LSTM — Train: 0.0757 | Val: 3.0284
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 2
 --- Fold 3/3 (test rows 902-1002), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0014   LSTM — Train: 0.0009 | Val: 0.0020
-Epoch [100/150]  RNN  — Train: 0.0008 | Val: 0.0012   LSTM — Train: 0.0007 | Val: 0.0014
-Epoch [150/150]  RNN  — Train: 0.0007 | Val: 0.0017   LSTM — Train: 0.0006 | Val: 0.0016
-Restored best-val weights — RNN: epoch 137, LSTM: epoch 130
+Epoch [ 50/150]  RNN  — Train: 0.5974 | Val: 1.8768   LSTM — Train: 0.5428 | Val: 2.2799
+Epoch [100/150]  RNN  — Train: 0.1195 | Val: 2.0974   LSTM — Train: 0.2799 | Val: 2.7476
+Epoch [150/150]  RNN  — Train: 0.0543 | Val: 2.3201   LSTM — Train: 0.0742 | Val: 2.9422
+Restored best-val weights — RNN: epoch 4, LSTM: epoch 2
 --- Fold 3/3 (test rows 902-1002), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0014   LSTM — Train: 0.0011 | Val: 0.0033
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0013   LSTM — Train: 0.0008 | Val: 0.0018
-Epoch [150/150]  RNN  — Train: 0.0007 | Val: 0.0014   LSTM — Train: 0.0007 | Val: 0.0013
-Restored best-val weights — RNN: epoch 91, LSTM: epoch 144
-RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 4.04 | RNN: 5.13 ± 0.23 | LSTM: 6.05 ± 0.44
-Diebold-Mariano RNN vs Naive: stat=+6.68, p=0.000  (stat<0 favours RNN)
-Diebold-Mariano LSTM vs Naive: stat=+7.70, p=0.000  (stat<0 favours LSTM)
-Diebold-Mariano LSTM vs RNN: stat=+6.44, p=0.000  (stat<0 favours LSTM)
+Epoch [ 50/150]  RNN  — Train: 0.6682 | Val: 1.6444   LSTM — Train: 0.6027 | Val: 2.2028
+Epoch [100/150]  RNN  — Train: 0.1823 | Val: 2.2248   LSTM — Train: 0.2529 | Val: 3.1079
+Epoch [150/150]  RNN  — Train: 0.0623 | Val: 2.0576   LSTM — Train: 0.0743 | Val: 3.1731
+Restored best-val weights — RNN: epoch 2, LSTM: epoch 4
+RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 4.04 | RNN: 4.10 ± 0.02 | LSTM: 4.04 ± 0.00
+Diebold-Mariano RNN vs Naive: stat=+2.57, p=0.010  (stat<0 favours RNN)
+Diebold-Mariano LSTM vs Naive: stat=-0.33, p=0.739  (stat<0 favours LSTM)
+Diebold-Mariano LSTM vs RNN: stat=-2.64, p=0.008  (stat<0 favours LSTM)
 
 === Processing MSFT ===
 --- Fold 1/3 (test rows 702-801), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0009   LSTM — Train: 0.0010 | Val: 0.0010
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0006   LSTM — Train: 0.0007 | Val: 0.0008
-Epoch [150/150]  RNN  — Train: 0.0005 | Val: 0.0015   LSTM — Train: 0.0006 | Val: 0.0013
-Restored best-val weights — RNN: epoch 149, LSTM: epoch 147
+Epoch [ 50/150]  RNN  — Train: 0.5971 | Val: 0.6869   LSTM — Train: 0.5755 | Val: 1.0387
+Epoch [100/150]  RNN  — Train: 0.1254 | Val: 0.7682   LSTM — Train: 0.1540 | Val: 1.8136
+Epoch [150/150]  RNN  — Train: 0.0504 | Val: 0.8542   LSTM — Train: 0.0527 | Val: 1.8158
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 2
 --- Fold 1/3 (test rows 702-801), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0009 | Val: 0.0006   LSTM — Train: 0.0009 | Val: 0.0012
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0011   LSTM — Train: 0.0006 | Val: 0.0007
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0012   LSTM — Train: 0.0006 | Val: 0.0009
-Restored best-val weights — RNN: epoch 121, LSTM: epoch 129
+Epoch [ 50/150]  RNN  — Train: 0.5271 | Val: 0.7883   LSTM — Train: 0.6342 | Val: 0.9118
+Epoch [100/150]  RNN  — Train: 0.1250 | Val: 1.0853   LSTM — Train: 0.2105 | Val: 1.7105
+Epoch [150/150]  RNN  — Train: 0.0583 | Val: 0.9939   LSTM — Train: 0.0877 | Val: 1.8411
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 1
 --- Fold 1/3 (test rows 702-801), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0010 | Val: 0.0010   LSTM — Train: 0.0011 | Val: 0.0011
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0006   LSTM — Train: 0.0008 | Val: 0.0020
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0007   LSTM — Train: 0.0008 | Val: 0.0008
-Restored best-val weights — RNN: epoch 122, LSTM: epoch 147
+Epoch [ 50/150]  RNN  — Train: 0.4772 | Val: 0.7262   LSTM — Train: 0.6580 | Val: 1.0962
+Epoch [100/150]  RNN  — Train: 0.1028 | Val: 0.8593   LSTM — Train: 0.2349 | Val: 2.2280
+Epoch [150/150]  RNN  — Train: 0.0456 | Val: 0.9235   LSTM — Train: 0.0894 | Val: 2.1203
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 3
 --- Fold 2/3 (test rows 802-901), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0007   LSTM — Train: 0.0013 | Val: 0.0016
-Epoch [100/150]  RNN  — Train: 0.0008 | Val: 0.0009   LSTM — Train: 0.0008 | Val: 0.0008
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0006   LSTM — Train: 0.0007 | Val: 0.0009
-Restored best-val weights — RNN: epoch 142, LSTM: epoch 143
+Epoch [ 50/150]  RNN  — Train: 0.7583 | Val: 0.7785   LSTM — Train: 0.6881 | Val: 0.9915
+Epoch [100/150]  RNN  — Train: 0.1441 | Val: 1.3037   LSTM — Train: 0.2495 | Val: 1.5164
+Epoch [150/150]  RNN  — Train: 0.0916 | Val: 1.1791   LSTM — Train: 0.0872 | Val: 1.8994
+Restored best-val weights — RNN: epoch 2, LSTM: epoch 5
 --- Fold 2/3 (test rows 802-901), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0010   LSTM — Train: 0.0010 | Val: 0.0013
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0011   LSTM — Train: 0.0008 | Val: 0.0011
-Epoch [150/150]  RNN  — Train: 0.0007 | Val: 0.0007   LSTM — Train: 0.0007 | Val: 0.0007
-Restored best-val weights — RNN: epoch 149, LSTM: epoch 149
+Epoch [ 50/150]  RNN  — Train: 0.6924 | Val: 0.8532   LSTM — Train: 0.6634 | Val: 0.9114
+Epoch [100/150]  RNN  — Train: 0.1558 | Val: 1.2149   LSTM — Train: 0.2202 | Val: 1.5108
+Epoch [150/150]  RNN  — Train: 0.0565 | Val: 1.1252   LSTM — Train: 0.1001 | Val: 1.5981
+Restored best-val weights — RNN: epoch 3, LSTM: epoch 9
 --- Fold 2/3 (test rows 802-901), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0009   LSTM — Train: 0.0013 | Val: 0.0015
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0008   LSTM — Train: 0.0009 | Val: 0.0008
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0006   LSTM — Train: 0.0007 | Val: 0.0008
-Restored best-val weights — RNN: epoch 146, LSTM: epoch 146
+Epoch [ 50/150]  RNN  — Train: 0.7875 | Val: 0.8979   LSTM — Train: 0.6970 | Val: 0.9987
+Epoch [100/150]  RNN  — Train: 0.1785 | Val: 1.1737   LSTM — Train: 0.2793 | Val: 1.5069
+Epoch [150/150]  RNN  — Train: 0.0745 | Val: 1.0073   LSTM — Train: 0.0847 | Val: 1.6646
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 6
 --- Fold 3/3 (test rows 902-1002), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0006 | Val: 0.0014   LSTM — Train: 0.0007 | Val: 0.0017
-Epoch [100/150]  RNN  — Train: 0.0005 | Val: 0.0008   LSTM — Train: 0.0005 | Val: 0.0012
-Epoch [150/150]  RNN  — Train: 0.0003 | Val: 0.0013   LSTM — Train: 0.0004 | Val: 0.0014
-Restored best-val weights — RNN: epoch 140, LSTM: epoch 142
+Epoch [ 50/150]  RNN  — Train: 0.7046 | Val: 1.1918   LSTM — Train: 0.6226 | Val: 1.2952
+Epoch [100/150]  RNN  — Train: 0.1485 | Val: 1.4772   LSTM — Train: 0.1989 | Val: 2.0727
+Epoch [150/150]  RNN  — Train: 0.0539 | Val: 1.4547   LSTM — Train: 0.0702 | Val: 2.2077
+Restored best-val weights — RNN: epoch 3, LSTM: epoch 8
 --- Fold 3/3 (test rows 902-1002), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0005 | Val: 0.0014   LSTM — Train: 0.0006 | Val: 0.0021
-Epoch [100/150]  RNN  — Train: 0.0005 | Val: 0.0010   LSTM — Train: 0.0005 | Val: 0.0025
-Epoch [150/150]  RNN  — Train: 0.0004 | Val: 0.0009   LSTM — Train: 0.0004 | Val: 0.0015
-Restored best-val weights — RNN: epoch 97, LSTM: epoch 138
+Epoch [ 50/150]  RNN  — Train: 0.7167 | Val: 1.0736   LSTM — Train: 0.5813 | Val: 1.0987
+Epoch [100/150]  RNN  — Train: 0.1766 | Val: 1.5324   LSTM — Train: 0.1771 | Val: 1.5298
+Epoch [150/150]  RNN  — Train: 0.0735 | Val: 1.6125   LSTM — Train: 0.0662 | Val: 1.7428
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 11
 --- Fold 3/3 (test rows 902-1002), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0005 | Val: 0.0010   LSTM — Train: 0.0007 | Val: 0.0028
-Epoch [100/150]  RNN  — Train: 0.0004 | Val: 0.0008   LSTM — Train: 0.0005 | Val: 0.0013
-Epoch [150/150]  RNN  — Train: 0.0004 | Val: 0.0009   LSTM — Train: 0.0005 | Val: 0.0015
-Restored best-val weights — RNN: epoch 98, LSTM: epoch 143
-RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 6.40 | RNN: 9.47 ± 0.54 | LSTM: 11.88 ± 0.22
-Diebold-Mariano RNN vs Naive: stat=+7.57, p=0.000  (stat<0 favours RNN)
-Diebold-Mariano LSTM vs Naive: stat=+10.74, p=0.000  (stat<0 favours LSTM)
-Diebold-Mariano LSTM vs RNN: stat=+11.90, p=0.000  (stat<0 favours LSTM)
+Epoch [ 50/150]  RNN  — Train: 0.5839 | Val: 1.1687   LSTM — Train: 0.7126 | Val: 1.1897
+Epoch [100/150]  RNN  — Train: 0.0799 | Val: 1.6078   LSTM — Train: 0.2341 | Val: 1.9345
+Epoch [150/150]  RNN  — Train: 0.0466 | Val: 1.5744   LSTM — Train: 0.0823 | Val: 1.9198
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 6
+RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 6.40 | RNN: 6.42 ± 0.02 | LSTM: 6.41 ± 0.01
+Diebold-Mariano RNN vs Naive: stat=+0.33, p=0.744  (stat<0 favours RNN)
+Diebold-Mariano LSTM vs Naive: stat=+0.26, p=0.797  (stat<0 favours LSTM)
+Diebold-Mariano LSTM vs RNN: stat=-0.17, p=0.863  (stat<0 favours LSTM)
 
 === Processing GOOGL ===
 --- Fold 1/3 (test rows 702-801), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0029   LSTM — Train: 0.0010 | Val: 0.0023
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0011   LSTM — Train: 0.0007 | Val: 0.0012
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0022   LSTM — Train: 0.0007 | Val: 0.0016
-Restored best-val weights — RNN: epoch 60, LSTM: epoch 131
+Epoch [ 50/150]  RNN  — Train: 0.4857 | Val: 0.8864   LSTM — Train: 0.6716 | Val: 1.0475
+Epoch [100/150]  RNN  — Train: 0.0758 | Val: 1.1415   LSTM — Train: 0.2329 | Val: 1.7242
+Epoch [150/150]  RNN  — Train: 0.0439 | Val: 1.0530   LSTM — Train: 0.0850 | Val: 1.9514
+Restored best-val weights — RNN: epoch 3, LSTM: epoch 1
 --- Fold 1/3 (test rows 702-801), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0015   LSTM — Train: 0.0008 | Val: 0.0010
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0020   LSTM — Train: 0.0006 | Val: 0.0016
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0021   LSTM — Train: 0.0007 | Val: 0.0021
-Restored best-val weights — RNN: epoch 98, LSTM: epoch 95
+Epoch [ 50/150]  RNN  — Train: 0.6159 | Val: 0.8210   LSTM — Train: 0.5910 | Val: 1.1050
+Epoch [100/150]  RNN  — Train: 0.1030 | Val: 0.9633   LSTM — Train: 0.2153 | Val: 2.5483
+Epoch [150/150]  RNN  — Train: 0.0520 | Val: 0.9414   LSTM — Train: 0.0723 | Val: 3.1731
+Restored best-val weights — RNN: epoch 2, LSTM: epoch 2
 --- Fold 1/3 (test rows 702-801), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0041   LSTM — Train: 0.0011 | Val: 0.0042
-Epoch [100/150]  RNN  — Train: 0.0008 | Val: 0.0009   LSTM — Train: 0.0009 | Val: 0.0010
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0020   LSTM — Train: 0.0007 | Val: 0.0019
-Restored best-val weights — RNN: epoch 94, LSTM: epoch 110
+Epoch [ 50/150]  RNN  — Train: 0.4146 | Val: 1.1742   LSTM — Train: 0.6649 | Val: 1.1323
+Epoch [100/150]  RNN  — Train: 0.0703 | Val: 1.3196   LSTM — Train: 0.2193 | Val: 2.2263
+Epoch [150/150]  RNN  — Train: 0.0340 | Val: 1.2562   LSTM — Train: 0.0789 | Val: 2.3833
+Restored best-val weights — RNN: epoch 1, LSTM: epoch 2
 --- Fold 2/3 (test rows 802-901), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0006 | Val: 0.0009   LSTM — Train: 0.0010 | Val: 0.0015
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0014   LSTM — Train: 0.0007 | Val: 0.0010
-Epoch [150/150]  RNN  — Train: 0.0005 | Val: 0.0016   LSTM — Train: 0.0006 | Val: 0.0016
-Restored best-val weights — RNN: epoch 130, LSTM: epoch 149
+Epoch [ 50/150]  RNN  — Train: 0.6661 | Val: 1.0916   LSTM — Train: 0.6398 | Val: 1.8663
+Epoch [100/150]  RNN  — Train: 0.1179 | Val: 1.4235   LSTM — Train: 0.2677 | Val: 3.5904
+Epoch [150/150]  RNN  — Train: 0.0523 | Val: 1.4756   LSTM — Train: 0.1174 | Val: 3.3077
+Restored best-val weights — RNN: epoch 5, LSTM: epoch 5
 --- Fold 2/3 (test rows 802-901), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0017   LSTM — Train: 0.0009 | Val: 0.0015
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0040   LSTM — Train: 0.0006 | Val: 0.0023
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0017   LSTM — Train: 0.0005 | Val: 0.0009
-Restored best-val weights — RNN: epoch 142, LSTM: epoch 150
+Epoch [ 50/150]  RNN  — Train: 0.6477 | Val: 1.2389   LSTM — Train: 0.6472 | Val: 1.5124
+Epoch [100/150]  RNN  — Train: 0.1127 | Val: 1.6910   LSTM — Train: 0.2547 | Val: 2.4871
+Epoch [150/150]  RNN  — Train: 0.0602 | Val: 1.5957   LSTM — Train: 0.0906 | Val: 2.7231
+Restored best-val weights — RNN: epoch 3, LSTM: epoch 1
 --- Fold 2/3 (test rows 802-901), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0011   LSTM — Train: 0.0010 | Val: 0.0016
-Epoch [100/150]  RNN  — Train: 0.0006 | Val: 0.0018   LSTM — Train: 0.0008 | Val: 0.0015
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0008   LSTM — Train: 0.0006 | Val: 0.0011
-Restored best-val weights — RNN: epoch 134, LSTM: epoch 145
+Epoch [ 50/150]  RNN  — Train: 0.5780 | Val: 1.1993   LSTM — Train: 0.6598 | Val: 1.7464
+Epoch [100/150]  RNN  — Train: 0.0966 | Val: 1.3262   LSTM — Train: 0.2442 | Val: 3.2996
+Epoch [150/150]  RNN  — Train: 0.0493 | Val: 1.3100   LSTM — Train: 0.0949 | Val: 3.7970
+Restored best-val weights — RNN: epoch 6, LSTM: epoch 13
 --- Fold 3/3 (test rows 902-1002), seed 1 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0010   LSTM — Train: 0.0010 | Val: 0.0016
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0010   LSTM — Train: 0.0007 | Val: 0.0011
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0013   LSTM — Train: 0.0006 | Val: 0.0013
-Restored best-val weights — RNN: epoch 122, LSTM: epoch 140
+Epoch [ 50/150]  RNN  — Train: 0.5113 | Val: 1.5618   LSTM — Train: 0.5634 | Val: 1.7227
+Epoch [100/150]  RNN  — Train: 0.0933 | Val: 1.9630   LSTM — Train: 0.1561 | Val: 2.5787
+Epoch [150/150]  RNN  — Train: 0.0492 | Val: 1.8848   LSTM — Train: 0.0501 | Val: 2.6359
+Restored best-val weights — RNN: epoch 5, LSTM: epoch 14
 --- Fold 3/3 (test rows 902-1002), seed 2 ---
-Epoch [ 50/150]  RNN  — Train: 0.0008 | Val: 0.0012   LSTM — Train: 0.0009 | Val: 0.0015
-Epoch [100/150]  RNN  — Train: 0.0010 | Val: 0.0014   LSTM — Train: 0.0008 | Val: 0.0027
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0009   LSTM — Train: 0.0006 | Val: 0.0012
-Restored best-val weights — RNN: epoch 132, LSTM: epoch 129
+Epoch [ 50/150]  RNN  — Train: 0.5557 | Val: 1.5524   LSTM — Train: 0.5266 | Val: 1.9247
+Epoch [100/150]  RNN  — Train: 0.0982 | Val: 1.7679   LSTM — Train: 0.1602 | Val: 2.9979
+Epoch [150/150]  RNN  — Train: 0.0485 | Val: 1.6141   LSTM — Train: 0.0564 | Val: 2.7383
+Restored best-val weights — RNN: epoch 9, LSTM: epoch 14
 --- Fold 3/3 (test rows 902-1002), seed 3 ---
-Epoch [ 50/150]  RNN  — Train: 0.0007 | Val: 0.0010   LSTM — Train: 0.0011 | Val: 0.0020
-Epoch [100/150]  RNN  — Train: 0.0007 | Val: 0.0010   LSTM — Train: 0.0007 | Val: 0.0017
-Epoch [150/150]  RNN  — Train: 0.0006 | Val: 0.0009   LSTM — Train: 0.0006 | Val: 0.0012
-Restored best-val weights — RNN: epoch 143, LSTM: epoch 143
-RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 4.12 | RNN: 17.50 ± 2.55 | LSTM: 17.21 ± 1.22
-Diebold-Mariano RNN vs Naive: stat=+7.44, p=0.000  (stat<0 favours RNN)
-Diebold-Mariano LSTM vs Naive: stat=+7.65, p=0.000  (stat<0 favours LSTM)
-Diebold-Mariano LSTM vs RNN: stat=-2.92, p=0.003  (stat<0 favours LSTM)
+Epoch [ 50/150]  RNN  — Train: 0.4837 | Val: 1.4207   LSTM — Train: 0.5842 | Val: 1.7555
+Epoch [100/150]  RNN  — Train: 0.0941 | Val: 1.7476   LSTM — Train: 0.1616 | Val: 2.8705
+Epoch [150/150]  RNN  — Train: 0.0476 | Val: 1.6572   LSTM — Train: 0.0594 | Val: 2.9298
+Restored best-val weights — RNN: epoch 4, LSTM: epoch 12
+RMSE (seed mean; ± = std of single-seed RMSE) — Naive: 4.12 | RNN: 4.14 ± 0.00 | LSTM: 4.12 ± 0.01
+Diebold-Mariano RNN vs Naive: stat=+0.91, p=0.361  (stat<0 favours RNN)
+Diebold-Mariano LSTM vs Naive: stat=-0.15, p=0.884  (stat<0 favours LSTM)
+Diebold-Mariano LSTM vs RNN: stat=-1.10, p=0.270  (stat<0 favours LSTM)
 
 | Strategy          | Start  | Final    | Return  | Best day | Worst day | # Switches |
 |-------------------|--------|----------|---------|----------|-----------|------------|
-| RNN switching     | $1000  | $  1,157 |  +15.7% |   +15.3% |     -7.4% |         99 |
-| LSTM switching    | $1000  | $  1,205 |  +20.5% |   +15.3% |     -5.1% |         89 |
+| RNN switching     | $1000  | $    887 |  -11.3% |   +10.1% |     -5.0% |        208 |
+| LSTM switching    | $1000  | $  1,284 |  +28.4% |   +10.1% |     -5.0% |         89 |
 | Equal-weight B&H  | $1000  | $  1,417 |  +41.7% |   +11.5% |     -5.2% |          0 |
 
 Top 3 most-held positions (RNN):
-  - Cash: 136 days
-  - AAPL: 61 days
-  - GOOGL: 54 days
+  - MSFT: 115 days
+  - GOOGL: 66 days
+  - AAPL: 65 days
 Top 3 most-held positions (LSTM):
-  - Cash: 142 days
-  - MSFT: 57 days
-  - AAPL: 55 days
+  - GOOGL: 107 days
+  - AAPL: 92 days
+  - MSFT: 85 days
 
 Saved plots:
  - plot_01_loss_curves_{ticker}.png

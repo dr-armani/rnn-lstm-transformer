@@ -79,20 +79,21 @@ seed's models.
 - Walk-forward folds: split the last `TEST_FRACTION` of the `n` rows into `N_FOLDS`
   consecutive test blocks `[start, end)`; each fold trains on every row before `start`
 
-**`prepare_data(df, seq_len, start, end) -> (train, test, price_scaler, vol_scaler)`**
+**`prepare_data(df, seq_len, start, end) -> (train, test, scaler, close)`**
 - One fold: `train = data[:start]`, `test = data[start - seq_len : end]` (the `seq_len`
   rows of context make the first test window valid); no shuffling
-- Features: `['Close', 'High', 'Low']` + `['Volume']`
-- Scale prices and Volume with separate `MinMaxScaler(0,1)` instances — Volume's
-  magnitude (millions of shares) would dominate price features if scaled together
-- Fit both scalers on the fold's training rows only (`fit(data[:start])`), then
-  transform — fitting on all rows leaks the test period's min/max into training
-- Build the scaled array as `np.hstack([price_scaled, vol_scaled])` → shape `(N, 4)`
-- Column 0 of the scaled array is always Close (the prediction target)
+- Features (stationary, so they stay in range when prices break out of their history):
+  0 = Close log-return (the prediction target), 1 = `log(High/Close)`,
+  2 = `log(Low/Close)`, 3 = Volume log-change; first-row changes set to 0
+- Do not use price levels: a scaler fit on past prices cannot predict above the
+  training range, so the models saturate when a stock hits new highs
+- Standardise with one `StandardScaler` fit on the fold's training rows only
+  (`fit(features[:start])`) — fitting on all rows leaks the test period into training
+- Also return the raw Close series (USD), used to turn predicted returns into prices
 
 **`StockDataset(Dataset)`**
 - `__getitem__`: returns `(x, y)` where `x = data[i:i+seq_len]` and
-  `y = data[i+seq_len, 0]` (next-day Close, scaled)
+  `y = data[i+seq_len, 0]` (next-day log-return, scaled)
 - Train DataLoader: `shuffle=True`; test/val DataLoader: `shuffle=False`
 
 ---
@@ -139,23 +140,22 @@ Train both models in the same loop so they see identical batches:
 
 ## 5. Evaluation & Forecasting
 
-**`evaluate_model(model, test_loader, price_scaler) -> (preds, actuals, metrics)`**
-- Collect scaled predictions and actuals from the test DataLoader
-- Inverse-transform using the dummy-array approach (only price_scaler is needed):
-  create a zeros array of shape `(N, price_scaler.n_features_in_)`, fill column 0
-  with scaled values, call `inverse_transform`, extract column 0
+**`evaluate_model(model, test_loader, scaler, prev_close) -> (preds, actuals, metrics)`**
+- Collect scaled predicted and actual returns from the test DataLoader
+- Convert to USD with `to_price`: `prev_close * exp(r_scaled * scaler.scale_[0] + scaler.mean_[0])`,
+  where `prev_close[i]` is the Close on the day before test target `i`
 - Compute and return: RMSE, MAE, MAPE (on USD values)
-- Also report a naive persistence baseline (tomorrow = today, i.e. the last value of
-  each input window) with the same metrics; show it in Plot 2 titles, Plot 4 (grey bar)
+- Also report a naive persistence baseline (tomorrow = today, i.e. `prev_close`,
+  a predicted return of 0) with the same metrics; show it in Plot 2 titles, Plot 4 (grey bar)
   and the terminal — a model is only useful if it beats this baseline
 - Run a Diebold-Mariano test (squared-error loss, 1-step) for RNN vs Naive, LSTM vs
   Naive and LSTM vs RNN; print the statistic and two-sided p-value per ticker
 
-**`predict_future(model, last_sequence, price_scaler, steps=30) -> list[float]`**
+**`predict_future(model, last_sequence, scaler, last_close, steps=30) -> list[float]`**
 - Closed-loop autoregressive: predict one step → append to window → drop oldest step
-- When rolling the window forward, set Close = High = Low = the forecast (so
-  High ≥ Close ≥ Low still holds) and hold Volume at its last known value
-- Inverse-transform each prediction before appending to the output list
+- The appended row holds the predicted return; the other features are set to the
+  scaled value of 0 (High = Low = Close, Volume unchanged)
+- Compound the predicted returns from `last_close` to get USD prices
 
 ---
 

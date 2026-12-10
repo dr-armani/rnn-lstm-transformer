@@ -23,9 +23,9 @@ Both scripts run on CUDA if available, otherwise CPU. Apple-Silicon MPS is delib
 
 ## Method
 
-- Features: Close, High, Low, Volume (split/dividend-adjusted); target: next-day Close.
+- Features (split/dividend-adjusted, all stationary): Close log-return, log(High/Close), log(Low/Close), Volume log-change. Target: next-day Close log-return, turned back into a USD price as `previous close × exp(predicted return)`, so errors are reported in USD.
 - **Walk-forward evaluation:** the last 30% of days are split into 3 consecutive test blocks. Each block is forecast by models trained on every day before it (expanding window), and the blocks are stitched into one out-of-sample series.
-- Within each fold, the last 20% of the training days are held out for validation. Scalers are fit on the fold's training period only, and weights are restored from the epoch with the lowest validation loss.
+- Within each fold, the last 20% of the training days are held out for validation. The scaler (standardisation) is fit on the fold's training period only, and weights are restored from the epoch with the lowest validation loss.
 - **Multiple seeds:** each model is trained with 3 seeds; its forecast is the seed average. RMSE is reported as the seed-average RMSE ± the std of single-seed RMSEs (error bars in the RMSE chart).
 - Every model is compared with a **naive baseline** (tomorrow = today) and a **Diebold-Mariano test**. A model only adds value if it beats the baseline significantly.
 - Backtest signal for day *d*: the forecast for *d+1* (made from data up to *d*'s close) vs the close on *d*; 10 bps per trade.
@@ -38,28 +38,29 @@ Yahoo Finance daily data, 2022-01-03 to 2025-12-31 (1,003 trading days per ticke
 
 | Ticker | Naive | RNN | LSTM (`rnn_vs_lstm.py`) | LSTM (notebook) | Transformer |
 |---|---|---|---|---|---|
-| AAPL | **4.04** | 5.13 ± 0.23 | 6.05 ± 0.44 | 6.60 ± 0.64 | 8.48 ± 1.29 |
-| MSFT | **6.40** | 9.47 ± 0.54 | 11.88 ± 0.22 | 11.10 ± 1.31 | 13.57 ± 1.50 |
-| GOOGL | **4.12** | 17.50 ± 2.55 | 17.21 ± 1.22 | 17.10 ± 1.22 | 24.01 ± 5.38 |
+| AAPL | **4.04** | 4.10 ± 0.02 | 4.04 ± 0.00 | 4.21 ± 0.13 | 4.17 ± 0.29 |
+| MSFT | **6.40** | 6.42 ± 0.02 | 6.41 ± 0.01 | 6.42 ± 0.00 | 7.35 ± 0.32 |
+| GOOGL | 4.12 | 4.14 ± 0.00 | 4.12 ± 0.01 | **4.10** ± 0.00 | 4.13 ± 0.04 |
 
 The two LSTM columns are the same architecture trained in the two scripts (different seeds).
 
-- **No network beats the naive forecast.** Every model is significantly worse than "tomorrow = today" for every ticker (Diebold-Mariano p < 0.001).
-- **Among the networks:** RNN beats LSTM on AAPL and MSFT; LSTM edges out RNN on GOOGL (p = 0.003). LSTM beats the Transformer on all three tickers.
-- **GOOGL breaks the models.** It rose from about $200 to $320 in late 2025, above anything in the training data. Prices are min-max scaled on the training period, and the models cannot predict above that range, so they flatten out around $265 (`results/plot_02_test_predictions.png`). The 30-day forecasts also fall back toward the training range: −42% for GOOGL from the notebook's LSTM.
-- **Sensitivity:** both RNN and LSTM depend almost entirely on the last 2–3 days of the 60-day window. LSTM puts somewhat more weight on the second-to-last day; neither uses the older part of the window (`results/plot_06_sensitivity_heatmap.png`).
+- **No network beats the naive forecast.** The best models tie with "tomorrow = today" (Diebold-Mariano p > 0.5); none is significantly better. Next-day returns are close to unpredictable from past prices and volume, so the models learn to predict returns near zero. Best-validation weights usually come from the first few epochs.
+- **Some are significantly worse:** the RNN on AAPL (p = 0.010), the notebook's LSTM on AAPL (p = 0.017) and the Transformer on MSFT (p < 0.001).
+- **Among the networks:** LSTM beats RNN on AAPL (p = 0.008) and ties elsewhere; LSTM and Transformer tie except on MSFT, where the Transformer is worse (p < 0.001).
+- **Sensitivity:** both RNN and LSTM depend almost entirely on the last 5–10 days of the 60-day window (`results/plot_06_sensitivity_heatmap.png`).
+- **30-day forecasts** stay within a few percent of the last close (`results/plot_03_forecast.png`).
 
 **Backtest** (`rnn_vs_lstm.py`, $1,000, 301 days, 10 bps per trade):
 
 | Strategy | Final | Return | # Switches |
 |---|---|---|---|
-| RNN switching | $1,157 | +15.7% | 99 |
-| LSTM switching | $1,205 | +20.5% | 89 |
+| RNN switching | $887 | −11.3% | 208 |
+| LSTM switching | $1,284 | +28.4% | 89 |
 | Equal-weight buy-and-hold | $1,417 | +41.7% | 0 |
 
-Both switching strategies sat in cash for about 140 of the 301 days and trailed buy-and-hold by more than 20 points.
+Both switching strategies trail buy-and-hold; the RNN's 208 switches cost about 19% in fees alone.
 
 ## Caveats
 
-- The models predict price levels, not returns, which is why they fail once prices leave the training range (see GOOGL). Predicting daily returns would avoid this.
+- An earlier version predicted min-max-scaled price levels; it could not forecast above the training range (GOOGL saturated near $265, RMSE ≈ 17). Predicting returns removed that problem.
 - A full run trains 2 models × 3 folds × 3 seeds per ticker. Lower `N_FOLDS` / `SEEDS` (`n_folds` / `seeds` in `lstm_transformers.py`) for a quick run. `lstm_transformers.py` uses 150 epochs per run (was 500); best-validation weights are restored either way.

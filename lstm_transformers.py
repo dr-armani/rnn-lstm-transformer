@@ -17,7 +17,7 @@ import yfinance as yf
 import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.preprocessing import StandardScaler
 from scipy.stats import norm
 
 from sklearn.metrics import mean_squared_error, mean_absolute_error
@@ -172,30 +172,25 @@ def fold_bounds(n):
     edges = np.linspace(int(n * (1 - test_fraction)), n, n_folds + 1).astype(int)
     return list(zip(edges[:-1], edges[1:]))
 
-def prepare_data(ticker, sequence_length, start, end, include_features=False):
+def prepare_data(ticker, sequence_length, start, end):
     # One fold: train = rows [:start], test targets = rows [start:end] (plus sequence_length rows of context)
-    try:
-        # Close must come first (prediction target), then High and Low (see predict_future)
-        features = ['Close', 'High', 'Low', 'Volume'] if include_features else ['Close']
-        data = stock_data[ticker][features].dropna().values
+    # Features are stationary, so they stay in range when prices break out of their history:
+    # Close log-return (the target, first column), log(High/Close), log(Low/Close), Volume log-change
+    log = np.log(stock_data[ticker][['Close', 'High', 'Low', 'Volume']].dropna())
+    data = np.column_stack([log['Close'].diff().fillna(0), log['High'] - log['Close'],
+                            log['Low'] - log['Close'], log['Volume'].diff().fillna(0)])
 
-        # Scale each column (incl. Volume) with min/max from the training period only (no test leakage)
-        scaler = MinMaxScaler(feature_range=(0, 1)).fit(data[:start])
-        data_scaled = scaler.transform(data)
+    # Standardise with the training period's mean/std only (no test leakage)
+    scaler = StandardScaler().fit(data[:start])
+    data_scaled = scaler.transform(data)
+    train_data = data_scaled[:start]
+    test_data = data_scaled[start-sequence_length:end]
 
-        # Split the data into train and test sets
-        train_data = data_scaled[:start]
-        test_data = data_scaled[start-sequence_length:end]
+    print(f"Training data size: {len(train_data)}")
+    print(f"Testing data size: {len(test_data) - sequence_length}")
 
-        print(f"Training data size: {len(train_data)}")
-        print(f"Testing data size: {len(test_data) - sequence_length}")
-
-        return train_data, test_data, scaler
-
-    except Exception as e:
-        print(f"Error preparing data for {ticker}: {e}")
-        print(f"Available columns: {list(stock_data[ticker].columns)}")
-        raise
+    # Also return the Close series (USD), used to turn predicted returns back into prices
+    return train_data, test_data, scaler, np.exp(log['Close'].values)
 
 # Training function:
 
@@ -251,7 +246,12 @@ def train_model(model, train_loader, val_loader, epochs=500, learning_rate=0.001
 
 # Evaluation and Prediction Function:
 
-def evaluate_model(model, test_loader, scaler, feature_idx=0):
+def to_price(scaled_returns, prev_close, scaler):
+    # Scaled next-day log-return -> next-day Close in USD
+    return prev_close * np.exp(np.asarray(scaled_returns) * scaler.scale_[0] + scaler.mean_[0])
+
+def evaluate_model(model, test_loader, scaler, prev_close):
+    # prev_close[i] is the Close on the day before test target i
     model.eval()
     predictions = []
     actual_values = []
@@ -263,51 +263,28 @@ def evaluate_model(model, test_loader, scaler, feature_idx=0):
             predictions.extend(output.cpu().numpy().flatten())
             actual_values.extend(target.cpu().numpy().flatten())
 
-    # If using multi-feature data, we need to format for inverse transform
-    if scaler.n_features_in_ > 1:
-        # Create a dummy array with zeros
-        dummy = np.zeros((len(predictions), scaler.n_features_in_))
-        # Put predictions in the right column (usually first column for closing price)
-        dummy[:, feature_idx] = predictions
-        # Inverse transform
-        predictions = scaler.inverse_transform(dummy)[:, feature_idx]
+    predictions = to_price(predictions, prev_close, scaler)
+    actual_values = to_price(actual_values, prev_close, scaler)
+    return predictions, actual_values, regression_metrics(actual_values, predictions)
 
-        # Do the same for actual values
-        dummy = np.zeros((len(actual_values), scaler.n_features_in_))
-        dummy[:, feature_idx] = actual_values
-        actual_values = scaler.inverse_transform(dummy)[:, feature_idx]
-    else:
-        # Scale predictions back to original scale
-        predictions = scaler.inverse_transform(np.array(predictions).reshape(-1, 1)).flatten()
-        actual_values = scaler.inverse_transform(np.array(actual_values).reshape(-1, 1)).flatten()
-
-    # Calculate metrics
-    mse = mean_squared_error(actual_values, predictions)
-    rmse = np.sqrt(mse)
-    mae = mean_absolute_error(actual_values, predictions)
-
-    return predictions, actual_values, {'mse': mse, 'rmse': rmse, 'mae': mae}
-
-def predict_future(model, last_sequence, scaler, steps=30):
+def predict_future(model, last_sequence, scaler, last_close, steps=30):
     model.eval()
     future_predictions = []
     curr_sequence = last_sequence.copy()
-    n_price = min(3, scaler.n_features_in_)  # Close, High, Low are the first columns
+    # Feature row for a future day: High = Low = Close and unchanged Volume (all raw values 0)
+    flat_row = scaler.transform(np.zeros((1, curr_sequence.shape[1])))[0]
+    price = last_close
 
     for _ in range(steps):
         with torch.no_grad():
             x = torch.tensor(curr_sequence, dtype=torch.float32).unsqueeze(0).to(device)
             pred = model(x).cpu().item()
 
-        # Back to USD (MinMax: x_scaled = x * scale_ + min_)
-        actual_pred = (pred - scaler.min_[0]) / scaler.scale_[0]
-
-        # Next row: Close = High = Low = forecast (keeps High >= Close >= Low); Volume held at last value
-        new_row = curr_sequence[-1].copy()
-        new_row[:n_price] = actual_pred * scaler.scale_[:n_price] + scaler.min_[:n_price]
+        price = float(to_price(pred, price, scaler))
+        future_predictions.append(price)
+        new_row = flat_row.copy()
+        new_row[0] = pred
         curr_sequence = np.vstack([curr_sequence[1:], new_row])
-
-        future_predictions.append(actual_pred)
 
     return future_predictions
 
@@ -334,8 +311,8 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=150, batch_size=
 
         n = len(stock_data[ticker][['Close', 'High', 'Low', 'Volume']].dropna())
         for k, (start, end) in enumerate(fold_bounds(n), 1):
-            # Features: Close, High, Low, Volume
-            train_data, test_data, scaler = prepare_data(ticker, sequence_length, start, end, include_features=True)
+            train_data, test_data, scaler, close = prepare_data(ticker, sequence_length, start, end)
+            prev_close = close[start-1:end-1]
             feature_size = train_data.shape[1]
 
             # Hold out the last 20% of the training period for validation / model selection
@@ -346,8 +323,8 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=150, batch_size=
             val_loader = DataLoader(StockDataset(train_data[val_split-sequence_length:], sequence_length), batch_size=batch_size, shuffle=False)
             test_loader = DataLoader(StockDataset(test_data, sequence_length), batch_size=batch_size, shuffle=False)
 
-            # Naive persistence baseline: tomorrow's price = today's price (last row of each window)
-            naive_parts.append(scaler.inverse_transform(test_data[sequence_length-1:-1])[:, 0])
+            # Naive persistence baseline: tomorrow's price = today's price (a predicted return of 0)
+            naive_parts.append(prev_close)
 
             for seed in seeds:
                 print(f"\n--- Fold {k}/{n_folds} (test rows {start}-{end-1}), seed {seed} ---")
@@ -360,10 +337,10 @@ def compare_models_for_stock(ticker, sequence_length=60, epochs=150, batch_size=
                 for m, model in models.items():
                     print(f"Training {m} model...")
                     train_losses, val_losses = train_model(model, train_loader, val_loader, epochs=epochs)
-                    preds, actuals, _ = evaluate_model(model, test_loader, scaler)
+                    preds, actuals, _ = evaluate_model(model, test_loader, scaler, prev_close)
                     seed_parts[m, seed].append(preds)
                     if k == n_folds:  # 30-day forecast from the last fold (most training data)
-                        futures[m].append(predict_future(model, test_data[-sequence_length:], scaler, steps=30))
+                        futures[m].append(predict_future(model, test_data[-sequence_length:], scaler, close[end-1], steps=30))
                         if seed == seeds[0]:
                             losses[m] = (train_losses, val_losses)
             actual_parts.append(actuals)
